@@ -39,7 +39,7 @@ cd clue
 
 Arayüz Türkçe ve İngilizce. Sistem dilini izler, Genel bakış sayfasının sağ üstünden değişir.
 
-Kısayollar: ⌘K ara, ⌘N yeni dosya, ⌘1 genel bakış, ⌘2 harita, ⌘[ geri, ⌃⌘S kenar çubuğu, ⌥⌘C Claude, ⌃` terminal (macOS ve Linux), ? kısayol listesi (yazı alanı dışında).
+Kısayollar: ⌘K ara, ⌘N yeni dosya, ⌘1 genel bakış, ⌘2 harita, ⌘[ geri, ⌃⌘S kenar çubuğu, ⌥⌘C Claude, ⌃` terminal, ? kısayol listesi (yazı alanı dışında).
 
 ## Nasıl çalışır
 
@@ -68,7 +68,7 @@ Claude bir dosyaya dokununca ip yanar, dosyanın üstünde ne yaptığı yazar:
 
 <img src="docs/map-actions.webp" width="100%" alt="Aynı an Klasik, Şirin ve Askeri stilde: ajan PLAN dosyasını okuyor, NOTES dosyasına yazıyor, OLD-IDEAS dosyasını siliyor">
 
-Kazandaki logo o an kim çalışıyorsa odur: Claude, o klasörde açtığın Gemini veya ChatGPT, birlikteyse yan yana. Klasörü haritada olmayan ajan kendi kazanını alır (Mac ve Linux).
+Kazandaki logo o an kim çalışıyorsa odur: Claude, o klasörde açtığın Gemini veya ChatGPT, birlikteyse yan yana. Klasörü haritada olmayan ajan kendi kazanını alır.
 
 ### Harita stilleri
 

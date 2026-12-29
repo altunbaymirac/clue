@@ -12,6 +12,7 @@ import { cevirici, dilBul } from './public/ceviri.js';
 import { tokenTahmini, baglantilariBul, okumaYasagi } from './cekirdek.mjs';
 import { siteBul, yerler, neYapti, gecmisHareket, eylem, sekmeBekle, sekmeOgren } from './hareket.mjs';
 import { guvenliKlasor } from './ses.mjs';
+import { duzYazi } from './terminal.mjs';
 import { arkaplanDefteri } from './arkaplan.mjs';
 import { kullanimDefteri, ozetle, maliyet, hookAdi, etki } from './kullanim.mjs';
 import { calisanlar } from './araclar.mjs';
@@ -39,7 +40,7 @@ const GENELK = y('claude/rules/genel.md', '# Genel\n');
 const PORT = 8800 + (process.pid % 500);
 const s = spawn(process.execPath, ['server.mjs'], { cwd: import.meta.dirname, env: { ...process.env, DEFTER_PORT: PORT, DEFTER_VERI: path.join(T, 'veri'), DEFTER_BIN: path.join(T, 'bin'), DEFTER_KOK: path.join(T, 'kok'), DEFTER_CLAUDE_DIR: path.join(T, 'claude'), DEFTER_MASAUSTU: path.join(T, 'masa'), DEFTER_ONBELLEK: path.join(T, 'onbellek') } });
 await new Promise((ok, no) => { s.stdout.once('data', ok); s.stderr.once('data', (d) => no(new Error(String(d)))); });
-test.after(() => { s.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+test.after(() => { s.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });   // Windows, kapanmakta olan programın klasörünü bir an bırakmaz
 const U = `http://127.0.0.1:${PORT}`;
 const K = /name="anahtar" content="(\w+)"/.exec(await (await fetch(U)).text())[1];
 const api = async (p, g, h = { 'x-anahtar': K }) => { const r = await fetch(`${U}/api/${p}`, g ? { method: 'POST', headers: h, body: JSON.stringify(g) } : { headers: h }); return { kod: r.status, j: await r.json() }; };
@@ -159,22 +160,28 @@ test('açık sohbetin okuduğu dosya canlı bildirilir, eski satırlar yok sayı
   assert.deepEqual(l.map((x) => [x.e, x.id, x.yollar?.[0]]), [['basla', 'a1', A], ['basla', 'a2', YALNIZ], ['bitir', 'a1', undefined]]);
 });
 test('terminal ajanın klasöründe açılır, boyu değişir, çıkınca kapanır', async () => {
-  if (WINDOWS) return assert.equal((await api('terminal', { alan: 'Ajan Bir' })).kod, 400);
   const r = await fetch(`${U}/api/olay?k=${K}`), o = r.body.getReader(), c = new TextDecoder();
   const t = (await api('terminal', { alan: 'Ajan Bir', sutun: 100, satir: 30 })).j;
   assert.match(t.id, /^\w+$/);
   await new Promise((ok) => setTimeout(ok, 800));   // kabuk tty adını yazsın
   assert.equal((await api('terminal-boyut', { id: t.id, sutun: 120, satir: 40 })).j.var, true);
   await new Promise((ok) => setTimeout(ok, 300));
-  await api('terminal-yaz', { id: t.id, s: 'stty size; pwd; exit\r' });
+  await api('terminal-yaz', { id: t.id, s: WINDOWS ? '"$([Console]::WindowHeight) $([Console]::WindowWidth)"; $PWD.Path; exit 7\r' : 'stty size; pwd; exit 7\r' });
   let s = ''; const bitis = Date.now() + 15000;
   while (!s.includes('"son"') && Date.now() < bitis) s += c.decode((await Promise.race([o.read(), new Promise((ok) => setTimeout(() => ok({}), 15000))])).value || new Uint8Array());
   o.cancel();
   const l = s.split('\n').filter((x) => x.startsWith('data:')).map((x) => JSON.parse(x.slice(5))).filter((x) => x.t === 'terminal' && x.id === t.id);
   const cikti = l.map((x) => x.s || '').join('');
-  assert.match(cikti, /\b40 120\b/); assert.ok(cikti.includes(path.join(T, 'kok/Ajan Bir'))); assert.ok(!cikti.includes('\x1b]7777;'));
-  assert.ok(l.some((x) => x.son != null));
+  assert.match(duzYazi(cikti), /\b40 120\b/); assert.ok(duz(duzYazi(cikti)).includes(path.join(T, 'kok/Ajan Bir')), cikti); assert.ok(!cikti.includes('\x1b]7777;'));
+  assert.ok(l.some((x) => (WINDOWS ? x.son === 7 : x.son != null)));
   assert.equal((await api('terminal-yaz', { id: t.id, s: 'x' })).j.var, false);
+});
+test('terminal kapatılınca içinde çalışan program da kapanır', async () => {
+  const p = path.join(T, 'terminal.pid'), bekle = async (f) => { for (const son = Date.now() + 15000; Date.now() < son;) { if (f()) return true; await new Promise((ok) => setTimeout(ok, 50)); } return false; };
+  const t = (await api('terminal', { alan: 'Ajan Bir' })).j, betik = y('bekleyen.js', "require('fs').writeFileSync(process.argv[2],String(process.pid));setInterval(()=>{},1000)");
+  await api('terminal-yaz', { id: t.id, s: `${WINDOWS ? '& ' : ''}'${process.execPath}' '${betik}' '${p}'\r` });
+  assert.ok(await bekle(() => fs.existsSync(p) && fs.readFileSync(p, 'utf8'))); const pid = Number(fs.readFileSync(p, 'utf8')), acik = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  assert.ok(acik()); assert.equal((await api('terminal-kapat', { id: t.id })).j.var, true); assert.ok(await bekle(() => !acik()));
 });
 test('sohbetler Claude ile aynı, iki arşiv ayrı çalışır', async () => {
   const bul = async (id) => (await api('sohbetler')).j.find((x) => x.id === id), ISARET = path.join(T, KAYIT, CLI, 'archived.json');
@@ -343,10 +350,9 @@ test('model listesi, sürüm ve seviyeler Claude Code\'dan gelir, seçim komuta 
   const b = await arg({ model: '--dangerously-skip-permissions', seviye: 'yok' }); assert.ok(!b.includes('--model') && !b.includes('--effort') && !b.includes('--dangerously-skip-permissions'));
 });
 test('sesle yazma Claude\'un kendi ses özelliğini açar, yazı modele gitmeden döner', async () => {
-  if (WINDOWS) return assert.equal((await api('ses-basla', {})).kod, 400);
   const sahte = (mesaj) => claudeYaz(`fs.writeFileSync(T+'/ses.arg',JSON.stringify({arg,cwd:process.cwd()}));const ayar=JSON.parse(arg[arg.indexOf('--settings')+1]);process.stdin.setRawMode(true);
     let kayit=false;process.stdout.write('\\x1b[2m❯ \\x1b[0m\\r\\nhold space\\x1b[1Cto speak');process.stdin.on('data',(d)=>{for(const c of String(d)){if(c===' '&&!kayit){kayit=true;process.stdout.write(${JSON.stringify(mesaj || '\r\n● REC · tap to send')});}else if(c===' '||c==='\\r'){
-    require('child_process').spawnSync('/bin/sh',['-c',ayar.hooks.UserPromptSubmit[0].hooks[0].command],{input:JSON.stringify({prompt:'uçurtma dosyasını düzelt'})});}}});`);
+    const k=ayar.hooks.UserPromptSubmit[0].hooks[0];require('child_process').spawnSync(...(k.args?[k.command,k.args]:['/bin/sh',['-c',k.command]]),{input:JSON.stringify({prompt:'uçurtma dosyasını düzelt'})});}}});`);
   sahte(); const r = await api('ses-basla', { alan: 'Ajan Bir', dil: 'tr' }); assert.equal(r.kod, 200, JSON.stringify(r.j));
   const g = JSON.parse(oku('ses.arg')), ayar = JSON.parse(g.arg[g.arg.indexOf('--settings') + 1]);
   assert.deepEqual([ayar.language, ayar.voice, g.arg[g.arg.indexOf('--tools') + 1]], ['tr', { enabled: true, mode: 'tap' }, '']);
@@ -358,6 +364,8 @@ test('sesle yazma Claude\'un kendi ses özelliğini açar, yazı modele gitmeden
 test('sesle yazma yalnız kişinin Claude\'da onayladığı klasörde açılır', () => {
   const j = y('guven.json', JSON.stringify({ projects: { [T]: { hasTrustDialogAccepted: true }, '/yok': { hasTrustDialogAccepted: true }, [path.join(T, 'kok')]: {} } }));
   assert.deepEqual([guvenliKlasor(j, path.join(T, 'kok/Ajan Bir')), guvenliKlasor(j, '/baska'), guvenliKlasor(path.join(T, 'yok.json'), '/baska')], [path.join(T, 'kok/Ajan Bir'), T, '/baska']);
+  if (WINDOWS) assert.equal(guvenliKlasor(y('guven2.json', JSON.stringify({ projects: { [T.replace(/\//g, '\\')]: { hasTrustDialogAccepted: true } } })), path.join(T, 'kok')), path.join(T, 'kok'));   // Claude Code klasörü ters bölüyle de yazabiliyor
+  if (WINDOWS) assert.equal(guvenliKlasor(path.join(T, 'guven2.json'), 'C:/baska'), T);
 });
 test('eylem: okuma, yazma ve silme ayrılır, değişen satırlar sayılır', () => {
   const e = (ad, g) => { const x = eylem(ad, g); return `${x.ne} ${x.arti} ${x.eksi}`; };
@@ -387,7 +395,6 @@ test('eklenen dosyalar mesajın başında gider, bilinmeyen yol gitmez', async (
   assert.equal(m, `[Attached files, read them: ${NOT}]\n\nbak`);
 });
 test('bulut: yeni bulut sohbeti ajanın klasöründen açılır, mesaj komut sayılmaz', async () => {
-  if (WINDOWS) return;
   const mesaj = '"; touch kotu; echo "$(id) düzelt', son = async () => { const o = await sohbetEt({ mesaj, yer: 'bulut' }); return [o.filter((x) => x.t === 'metin').map((x) => x.s).join(''), o.at(-1).hata]; };
   claudeYaz("fs.writeFileSync(T+'/bulut.arg',JSON.stringify([arg,process.cwd()]));console.log('Created cloud session\\r\\nView: https://claude.ai/code/session_01AbC?m=0');");
   assert.deepEqual(await son(), ['The cloud session is running. [Open it in Claude](https://claude.ai/code/session_01AbC)', null]);

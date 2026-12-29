@@ -2,13 +2,84 @@
 // PowerShell 5.1'in derleyicisi C# 5 bilir: daha yeni yazımlar kullanılmaz.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
 
 public static class Clue
 {
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+
+    // ---------- sözde terminal (ConPTY): içinde açılan program gerçek bir konsolda olduğunu sanır ----------
+    // Girdi parça parça gelir: 1 bayt tür, 4 bayt boy, içerik. Tür 0 yazılan metin, 1 yeni boy, 2 başlangıç (boy ve komut satırı).
+    // Çıktı olduğu gibi verilir. Girdi kapanırsa terminal de içindekilerle birlikte kapanır.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BASLANGIC
+    {
+        public int boy; public IntPtr a, masa, baslik; public int x, y, en, yuk, enK, yukK, renk, bayrak; public short goster, b; public IntPtr c, girdi, cikti, hata, ozellik;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct ACILAN { public IntPtr islem, kol; public int pid, tid; }
+    [DllImport("kernel32", SetLastError = true)] static extern bool CreatePipe(out SafeFileHandle oku, out SafeFileHandle yaz, IntPtr g, int boy);
+    [DllImport("kernel32")] static extern int CreatePseudoConsole(int boyut, SafeFileHandle girdi, SafeFileHandle cikti, int bayrak, out IntPtr k);
+    [DllImport("kernel32")] static extern int ResizePseudoConsole(IntPtr k, int boyut);
+    [DllImport("kernel32")] static extern void ClosePseudoConsole(IntPtr k);
+    [DllImport("kernel32", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr l, int adet, int bayrak, ref IntPtr boy);
+    [DllImport("kernel32", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr l, int bayrak, IntPtr ne, IntPtr deger, IntPtr boy, IntPtr x, IntPtr y);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcessW(string ad, StringBuilder komut, IntPtr a, IntPtr b, bool miras, int bayrak, IntPtr ortam, string klasor, ref BASLANGIC s, out ACILAN p);
+    [DllImport("kernel32")] static extern int WaitForSingleObject(IntPtr h, int ms);
+    [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr h, out int kod);
+
+    static byte[] Tam(Stream s, int boy)
+    {
+        var b = new byte[boy]; for (int i = 0, n; i < boy; i += n) if ((n = s.Read(b, i, boy - i)) <= 0) return null;
+        return b;
+    }
+    static int Boyut(byte[] b) { return BitConverter.ToInt32(b, 0); }   // COORD: önce sütun, sonra satır, ikişer bayt
+    static void Dene(bool oldu) { if (!oldu) throw new Win32Exception(Marshal.GetLastWin32Error()); }
+
+    public static int Terminal()
+    {
+        try { return Ac(Console.OpenStandardInput(), Console.OpenStandardOutput()); }
+        catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+    }
+    static int Ac(Stream girdi, Stream cikti)
+    {
+        var bas = Tam(girdi, 5); var ilk = bas == null || bas[0] != 2 ? null : Tam(girdi, BitConverter.ToInt32(bas, 1)); if (ilk == null) return 1;
+        SafeFileHandle gOku, gYaz, cOku, cYaz; Dene(CreatePipe(out gOku, out gYaz, IntPtr.Zero, 0)); Dene(CreatePipe(out cOku, out cYaz, IntPtr.Zero, 0));
+        IntPtr konsol; Marshal.ThrowExceptionForHR(CreatePseudoConsole(Boyut(ilk), gOku, cYaz, 0, out konsol));
+        var boy = IntPtr.Zero; InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref boy);
+        // Kendi girdi ve çıktımız borudur. Boş tutamaç verilmezse program konsola değil ona yazar.
+        var s = new BASLANGIC(); s.boy = Marshal.SizeOf(typeof(BASLANGIC)); s.bayrak = 0x100; s.ozellik = Marshal.AllocHGlobal(boy);
+        Dene(InitializeProcThreadAttributeList(s.ozellik, 1, 0, ref boy)); Dene(UpdateProcThreadAttribute(s.ozellik, 0, new IntPtr(0x20016), konsol, new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero));
+        ACILAN p; Dene(CreateProcessW(null, new StringBuilder(Encoding.UTF8.GetString(ilk, 4, ilk.Length - 4)), IntPtr.Zero, IntPtr.Zero, false, 0x80000, IntPtr.Zero, null, ref s, out p));
+        CloseHandle(p.kol); gOku.Dispose(); cYaz.Dispose();
+
+        var kilit = new object(); var acik = true;
+        Action kapat = () => { lock (kilit) { if (!acik) return; acik = false; } ClosePseudoConsole(konsol); };
+        var okuyan = new Thread(() =>
+        {
+            var b = new byte[65536];
+            try { using (var f = new FileStream(cOku, FileAccess.Read, 1)) for (int n; (n = f.Read(b, 0, b.Length)) > 0;) { cikti.Write(b, 0, n); cikti.Flush(); } } catch (IOException) { }
+        });
+        var yazan = new Thread(() =>
+        {
+            try
+            {
+                using (var f = new FileStream(gYaz, FileAccess.Write, 1))
+                    for (byte[] t, v; (t = Tam(girdi, 5)) != null && (v = Tam(girdi, BitConverter.ToInt32(t, 1))) != null;)
+                        if (t[0] == 0) { f.Write(v, 0, v.Length); f.Flush(); } else lock (kilit) { if (acik) ResizePseudoConsole(konsol, Boyut(v)); }
+            }
+            catch (IOException) { }
+            kapat();
+        });
+        yazan.IsBackground = true; okuyan.Start(); yazan.Start();
+        WaitForSingleObject(p.islem, -1); int kod; GetExitCodeProcess(p.islem, out kod);
+        kapat(); okuyan.Join();   // kalan çıktı bitene kadar
+        return kod;
+    }
 
     // ---------- işlem listesi: gelen her satıra karşılık açık ajanlar, sonunda tek noktalı satır ----------
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
