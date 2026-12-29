@@ -3,20 +3,24 @@
 import fsp from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { WINDOWS, duz } from './yol.mjs';
+import { acikIslemler } from './win.mjs';
 
 const MOTOR = { agy: 'gemini', gemini: 'gemini', codex: 'codex' };
 const HIZMET = /^(app-server|mcp|mcp-server|acp|mic-serve|login|logout|models|help|install|update|plugins?|agents?|changelog|conversations)$/;
 
-// `ps` satırı -> { pid, ust, motor, durum, model }. Tek seferlik istek çalışıyordur, terminalde açık duran yalnız açıktır.
+// `ps` satırı -> { pid, ust, motor, durum, model }
 export function islemCoz(satir) {
-  const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(satir); if (!m) return null;
-  let l = m[3].trim().split(/\s+/); const ad = (s) => duz(s || '').split('/').at(-1).replace(/\.(m?js|exe)$/, '');
+  const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(satir); return m && islemTani(+m[1], +m[2], m[3].trim().split(/\s+/));
+}
+// l: program ve seçenekleri. Tek seferlik istek çalışıyordur, terminalde açık duran yalnız açıktır.
+function islemTani(pid, ust, l) {
+  const ad = (s) => duz(s || '').split('/').at(-1).replace(/\.(m?js|exe)$/, '');
   if (/^(node|bun)$/.test(ad(l[0]))) l = l.slice(1);
   const motor = Object.hasOwn(MOTOR, ad(l[0])) ? MOTOR[ad(l[0])] : null, arg = l.slice(1);
   if (!motor || HIZMET.test(arg[0] || '') || arg.some((x) => /^--(hub|version|help)$/.test(x))) return null;
   const tek = motor === 'codex' ? /^(exec|e|review)$/.test(arg[0] || '') : arg.some((x) => /^(-p|--print|--prompt)(=|$)/.test(x));
-  const model = / (?:--model|-m)[= ]([\w.:-]{2,60})(?= |$)/.exec(' ' + arg.slice(0, 40).join(' '))?.[1] || null;
-  return { pid: +m[1], ust: +m[2], motor, durum: tek ? 'calisiyor' : 'acik', model };
+  const model = arg.slice(0, 40).flatMap((x, i) => (/^(--model|-m)$/.test(x) ? arg[i + 1] : /^(?:--model|-m)=(.*)$/.exec(x)?.[1]) ?? []).find((x) => /^[\w.:-]{2,60}$/.test(x)) || null;
+  return { pid, ust, motor, durum: tek ? 'calisiyor' : 'acik', model };
 }
 // `lsof -Fan`: yazmak için açık dosyalar
 export function yazilanDosyalar(cikti) {
@@ -32,17 +36,19 @@ async function klasorler(pidler) {
   return out;
 }
 async function motorlar() {
-  const l = (await kos('ps', ['-axo', 'pid=,ppid=,command='])).split('\n').map(islemCoz).filter(Boolean), hepsi = new Set(l.map((x) => x.pid));
-  const kok = l.filter((x) => !hepsi.has(x.ust)), yer = await klasorler(kok.map((x) => x.pid));   // `codex` kendini ikinci kez başlatır, bir kez sayılır
+  const win = WINDOWS && await acikIslemler();
+  const l = (win ? win.map((x) => islemTani(x.pid, x.ust, x.komut)) : (await kos('ps', ['-axo', 'pid=,ppid=,command='])).split('\n').map(islemCoz)).filter(Boolean), hepsi = new Set(l.map((x) => x.pid));
+  const kok = l.filter((x) => !hepsi.has(x.ust)), yer = win ? new Map(win.map((x) => [x.pid, x.klasor])) : await klasorler(kok.map((x) => x.pid));   // `codex` kendini ikinci kez başlatır, bir kez sayılır
   return kok.flatMap(({ pid, ust, motor, durum, model }) => (yer.has(pid) ? [{ motor, durum, model, bizim: ust === process.pid, klasor: yer.get(pid) }] : []));
 }
 // alanlar: [{ id, kok, slug }], arka: arka planda süren her komutun proje klasörü (arkaplan.mjs bulur)
 // -> { alanlar: { ajan: { motorlar, arka: adet } }, disarda: [{ motor, durum, model, alan, klasor }] }
 // motorlar Clue'nun kendi başlattıklarıdır. Dışarıda açılanlar haritada kendi başına birer ajandır, bilinmeyen klasörde olsalar da.
 export function dagit(alanlar, motorlar, arka) {
+  const es = (s) => (WINDOWS ? s.toLowerCase() : s), icinde = (k, kok) => es(k) === es(kok) || es(k).startsWith(es(kok) + '/');   // Windows büyük küçük harf ayırmaz
   const out = { alanlar: {}, disarda: [] }, al = (id) => (out.alanlar[id] ??= { motorlar: [], arka: 0 });
   for (const { klasor, bizim, ...x } of motorlar) {
-    const alan = alanlar.filter((q) => klasor === q.kok || klasor.startsWith(q.kok + '/')).sort((p, q) => q.kok.length - p.kok.length)[0]; if (bizim && !alan) continue;
+    const alan = alanlar.filter((q) => icinde(klasor, q.kok)).sort((p, q) => q.kok.length - p.kok.length)[0]; if (bizim && !alan) continue;
     const y = bizim ? x : { ...x, alan: alan?.id || null, klasor: klasor.split('/').at(-1) || '/' }, l = bizim ? al(alan.id).motorlar : out.disarda;
     const eski = l.find((q) => q.motor === y.motor && q.alan === y.alan && (y.alan || q.klasor === y.klasor));
     if (!eski) l.push(y); else if (eski.durum === 'acik' && y.durum === 'calisiyor') Object.assign(eski, y);
@@ -50,4 +56,4 @@ export function dagit(alanlar, motorlar, arka) {
   for (const s of arka) { const alan = alanlar.find((x) => x.slug === s); if (alan) al(alan.id).arka++; }
   return out;
 }
-export const kimCalisiyor = async (alanlar, arka) => (WINDOWS ? { alanlar: {}, disarda: [] } : dagit(alanlar, await motorlar(), arka));
+export const kimCalisiyor = async (alanlar, arka) => dagit(alanlar, await motorlar(), arka);

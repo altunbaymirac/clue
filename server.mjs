@@ -601,7 +601,7 @@ async function calisanBak() {
     if (JSON.stringify(y) !== JSON.stringify(calisan)) { calisan = y; bildir({ t: 'calisan', ...y }); }
   } catch (e) { console.error(e.message); } finally { calisanBakiyor = false; }
 }
-if (!WINDOWS) setInterval(calisanBak, 3000).unref();
+setInterval(calisanBak, 3000).unref();
 const bekleyen = new Set();
 let zaman;
 function degisti(p) {
