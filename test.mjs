@@ -540,6 +540,20 @@ test('kullanılmayan eklenti ve MCP Claude Code komutuyla kaldırılır, bilinme
     for (const g of [{ tur: 'eklenti', ad: 'bosta' }, { tur: 'skill', ad: '../../kok' }, { tur: 'hook', ad: 'Stop' }]) assert.equal((await api('arac-kaldir', g)).kod, 404);
   } finally { fs.rmSync(kayit, { force: true }); if (eski) fs.writeFileSync(ayar, eski); claudeler.forEach((p, i) => { if (onceki[i]) { fs.writeFileSync(p, onceki[i]); fs.chmodSync(p, 0o755); } else fs.rmSync(p, { force: true }); }); }
 });
+// Çöp kutusundaki kayıt ($I...) klasörün eski yolunu taşır. Test yalnız kendi koyduğunu bulur ve geri alır.
+function coptenAl(yol) {
+  const kok = path.join(path.parse(yol).root, '$Recycle.Bin'), ara = Buffer.from(yol.replace(/\//g, '\\') + '\0', 'utf16le'), alt = (p) => { try { return fs.readdirSync(p); } catch { return []; } };
+  for (const k of alt(kok)) for (const ad of alt(path.join(kok, k))) if (ad.startsWith('$I')) {
+    const p = path.join(kok, k, ad); let b; try { b = fs.readFileSync(p); } catch { continue; }
+    if (b.includes(ara)) { fs.rmSync(p); fs.rmSync(path.join(kok, k, '$R' + ad.slice(2)), { recursive: true }); return true; }
+  }
+  return false;
+}
+test('kullanılmayan skill klasörü Windows\'ta Geri Dönüşüm Kutusu\'na gider', { skip: !WINDOWS }, async () => {
+  const p = path.dirname(y('claude/skills/boşta skill/SKILL.md', '# Boşta\n')); y('claude/skills/boşta skill/ek/not.md', 'x');
+  const r = await api('arac-kaldir', { tur: 'skill', ad: 'boşta skill' });
+  assert.equal(r.kod, 200, JSON.stringify(r.j)); assert.ok(!fs.existsSync(p)); assert.ok(coptenAl(p));
+});
 test('önce ve sonra karşılaştırması az veriyle sonuç vermez', () => {
   const g = new Map([['2026-12-01', { mesaj: 100, cikti: 90000, token: 1e6 }], ['2026-12-10', { mesaj: 100, cikti: 60000, token: 5e5 }]]), an = new Date(2026, 11, 10, 9) / 1000;
   assert.deepEqual(etki(g, an), { once: { cikti: 900, token: 10000 }, sonra: { cikti: 600, token: 5000 } });
