@@ -40,7 +40,8 @@ const GENELK = y('claude/rules/genel.md', '# Genel\n');
 const PORT = 8800 + (process.pid % 500);
 const s = spawn(process.execPath, ['server.mjs'], { cwd: import.meta.dirname, env: { ...process.env, DEFTER_PORT: PORT, DEFTER_VERI: path.join(T, 'veri'), DEFTER_BIN: path.join(T, 'bin'), DEFTER_KOK: path.join(T, 'kok'), DEFTER_CLAUDE_DIR: path.join(T, 'claude'), DEFTER_MASAUSTU: path.join(T, 'masa'), DEFTER_ONBELLEK: path.join(T, 'onbellek') } });
 await new Promise((ok, no) => { s.stdout.once('data', ok); s.stderr.once('data', (d) => no(new Error(String(d)))); });
-test.after(() => { s.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });   // Windows, kapanmakta olan programın klasörünü bir an bırakmaz
+// Windows, kapanmakta olan programın klasörünü bir an bırakmaz
+test.after(async () => { s.kill(); for (let i = 0; ; i++) try { return fs.rmSync(T, { recursive: true, force: true }); } catch (e) { if (i > 50) throw e; await new Promise((ok) => setTimeout(ok, 100)); } });
 const U = `http://127.0.0.1:${PORT}`;
 const K = /name="anahtar" content="(\w+)"/.exec(await (await fetch(U)).text())[1];
 const api = async (p, g, h = { 'x-anahtar': K }) => { const r = await fetch(`${U}/api/${p}`, g ? { method: 'POST', headers: h, body: JSON.stringify(g) } : { headers: h }); return { kod: r.status, j: await r.json() }; };
@@ -360,6 +361,7 @@ test('sesle yazma Claude\'un kendi ses özelliğini açar, yazı modele gitmeden
   assert.equal((await api('ses-bitir', { id: r.j.id })).kod, 400); assert.ok(!fs.existsSync(path.join(os.tmpdir(), r.j.id)));
   sahte('\r\nMicrophone access is denied'); assert.match((await api('ses-basla', { alan: 'Ajan Bir', dil: 'tr' })).j.hata, /microphone could not be used/);
   claudeYaz("process.stdout.write('Yes, I trust this folder');setInterval(()=>{},1e3);"); assert.match((await api('ses-basla', {})).j.hata, /has not been used in this folder/);
+  claudeYaz("process.stdout.write('Choose the text style that looks best with your terminal');setInterval(()=>{},1e3);"); assert.match((await api('ses-basla', {})).j.hata, /run claude once/);   // Claude yalnız uygulamada kullanılmış, komutun ilk kurulumu yapılmamış
 });
 test('sesle yazma yalnız kişinin Claude\'da onayladığı klasörde açılır', () => {
   const j = y('guven.json', JSON.stringify({ projects: { [T]: { hasTrustDialogAccepted: true }, '/yok': { hasTrustDialogAccepted: true }, [path.join(T, 'kok')]: {} } }));

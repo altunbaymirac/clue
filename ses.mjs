@@ -15,7 +15,7 @@ const KANCA = WINDOWS ? { type: 'command', command: process.execPath, args: ['-e
   : { type: 'command', command: 'cat > "$CLUE_SES.tmp" && mv "$CLUE_SES.tmp" "$CLUE_SES"; exit 2' };
 const bekle = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // Terminal yazısında boşluklar imleç hareketiyle geçilebiliyor, o yüzden boşluksuz aranır
-const HATALAR = [[/trustthisfolder/i, 'errVoiceTrust'], [/microphoneaccessisdenied/i, 'errVoiceMic'], [/needsaclaude|isn'tavailablewith|disabledbyyourorganization/i, 'errVoiceAccount'],
+const HATALAR = [[/trustthisfolder|choosethetextstyle/i, 'errVoiceTrust'], [/microphoneaccessisdenied/i, 'errVoiceMic'], [/needsaclaude|isn'tavailablewith|disabledbyyourorganization/i, 'errVoiceAccount'],
   [/noaudiodetected|nospeechdetected/i, 'errVoiceNothing'], [/voiceconnectionfailed|voicestreamerror|dictationerror/i, 'errVoiceConnection'], [/needssox|needsamicrophone|voiceinputisfailing/i, 'errVoiceMic']];
 
 // Claude yalnız kişinin daha önce onayladığı bir klasörde açılır, onay sorusu Clue tarafından yanıtlanmaz
