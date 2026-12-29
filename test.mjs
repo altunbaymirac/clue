@@ -601,6 +601,16 @@ test('arka plan: çalışan, biten, hatalı ve durdurulan ayrılır, anahtar gö
     if (yazan) { fs.closeSync(yazan); yazan = null; } assert.equal(await durum(), 'bitti'); assert.deepEqual(await a.surenler(), []);
   } finally { if (yazan) fs.closeSync(yazan); }
 });
+// Windows'ta bakmak dosyayı bir an tek başına açar: o anda Claude Code aynı dosyayı açamaz
+test('arka plan: Windows\'ta bitişi yazılmamış kapalı çıktıya dakikada bir bakılır', { skip: !WINDOWS }, async (t) => {
+  const p = y('ap2/tasks/sessiz.output', 'x'), S = (type, b, o) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { content: [b] }, ...o }) + '\n';
+  y(`ap2/projeler/p/${SOHBET}.jsonl`, S('assistant', { type: 'tool_use', id: 'c', name: 'Bash', input: { command: 'bekle' } }) + S('user', { type: 'tool_result', tool_use_id: 'c', content: 'ok' }, { toolUseResult: { backgroundTaskId: 'sessiz', backgroundOutputPath: p } }));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const a = arkaplanDefteri({ projeler: path.join(T, 'ap2/projeler') }), durum = async () => (await a.liste())[0].durum; await a.guncelle();
+  assert.equal(await durum(), 'kayitsiz'); const yazan = fs.openSync(p, 'a');
+  try { t.mock.timers.tick(55e3); assert.equal(await durum(), 'kayitsiz'); t.mock.timers.tick(10e3); assert.equal(await durum(), 'calisiyor'); } finally { fs.closeSync(yazan); }
+  assert.equal(await durum(), 'kayitsiz');   // süren komuta her seferinde bakılır: açma isteği reddedilir, kimseyi engellemez
+});
 test('arka plan: API listeyi verir, bilinmeyen komutun çıktısı boş döner', async () => {
   const r = await api('arkaplan'); assert.equal(r.kod, 200); assert.ok(Array.isArray(r.j.liste) || 'bekle' in r.j);
   assert.deepEqual((await api('arkaplan-cikti?id=yok')).j, { metin: null });

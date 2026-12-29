@@ -8,7 +8,7 @@ import { dosyaOku } from './kullanim.mjs';
 import { gizle } from './devir.mjs';
 import { yazilanDosyalar } from './calisan.mjs';
 
-const GUN = 864e5, CIKTI = 24e3;
+const GUN = 864e5, CIKTI = 24e3, KAPALI_ARA = 60e3;
 const IZ = ['"name":"Bash"', '"name":"PowerShell"', '"name":"TaskStop"', '"backgroundTaskId"', '"tool_use_id"', '<task-notification>'].map((x) => Buffer.from(x));
 const BLOB = Buffer.from('"api-request-blob"'), [, , , , SONUC] = IZ;
 // Kayıttaki büyük istek kopyaları atlanır. Araç sonucu satırı yalnız beklenen bir durdurma varsa okunur.
@@ -48,6 +48,7 @@ function satirOku(d, s) {
 }
 
 // Windows'ta dosya tek başına açılmak istenir (libuv: UV_FS_O_EXLOCK). Başka bir programda açıksa EBUSY döner, o programa bir şey olmaz.
+// Kimsede açık değilse bir an başkası açamaz: kapalı görülen dosyaya bu yüzden seyrek bakılır.
 const TEK_BASINA = fs.constants.O_RDONLY | 0x10000000;
 const acikMi = (p) => fsp.open(p, TEK_BASINA).then((f) => f.close().then(() => false), (e) => e.code === 'EBUSY');
 // Çıktı dosyasına hâlâ yazan bir program varsa komut çalışıyordur. Bilinemiyorsa null.
@@ -63,7 +64,7 @@ const gercek = (p) => fsp.realpath(p).then(duz, () => null);
 const GECERLI = /\/tasks\/\w+\.output$/;
 
 export function arkaplanDefteri({ projeler, sure = 7 * GUN }) {
-  const D = new Map(), kapanan = new Set(), ilerleme = { biten: 0, toplam: 0 }; let is = null, hazir = false;
+  const D = new Map(), sonraki = new Map(), ilerleme = { biten: 0, toplam: 0 }; let is = null, hazir = false;
   async function guncelle() {
     let l = []; try { l = (await fsp.readdir(projeler, { recursive: true })).filter((x) => x.endsWith('.jsonl')); } catch {}
     const oku = [];
@@ -91,10 +92,10 @@ export function arkaplanDefteri({ projeler, sure = 7 * GUN }) {
   // Durduruldu veya bitti yazan komut geride program bırakabilir: çıktısına yazan varsa hâlâ çalışıyordur
   async function durumlar() {
     const l = topla(), yol = new Map();
-    await Promise.all(l.map(async (k) => { if (kapanan.has(k.id)) return; const p = GECERLI.test(duz(k.cikti)) && await gercek(k.cikti); if (p) yol.set(k, p); }));
+    await Promise.all(l.map(async (k) => { if (Date.now() < sonraki.get(k.id)) return; const p = GECERLI.test(duz(k.cikti)) && await gercek(k.cikti); if (p) yol.set(k, p); }));
     const canli = await yazilanlar([...new Set(yol.values())]);
-    // Bittiği yazan ve çıktısı kapanmış komuta Windows'ta yeniden bakılmaz: dosya her bakışta bir an tek başına açılır
-    if (WINDOWS) for (const [k, p] of yol) if (k.durum && !canli.has(p)) kapanan.add(k.id);
+    // Çıktısı kapanmış komuta Windows'ta, bittiği yazıyorsa yeniden bakılmaz, yazmıyorsa dakikada bir bakılır
+    if (WINDOWS) for (const [k, p] of yol) if (!canli.has(p)) sonraki.set(k.id, k.durum ? Infinity : Date.now() + KAPALI_ARA);
     for (const k of l) if (canli?.has(yol.get(k))) Object.assign(k, { durum: 'calisiyor', son: null, kod: null }); else k.durum ??= canli || !yol.has(k) ? 'kayitsiz' : 'bilinmiyor';
     return l;
   }
