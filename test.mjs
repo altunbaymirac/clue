@@ -124,6 +124,25 @@ test('taşıma bütün göndermeleri düzeltir', async () => {
   const k = (await api('tasi', { p: KURGU, rel: 'kurallar/alt/kurgu.md' })).j.yol;
   assert.match(oku('kok/Ajan Bir/kurallar/alt/kurgu.md'), /\]\(\.\.\/\.\.\/temel\/dil\.md\)/); assert.equal(await hal(k), 'gizli');
 });
+test('links with URL-encoded paths resolve and stay valid Markdown after a move', async () => {
+  const text = '[a](my%20file.md) [b](<my file.md>) [c](100%.md)', refs = baglantilariBul(text);
+  assert.deepEqual(refs.map((l) => l.ref), ['my file.md', 'my file.md', '100%.md']);
+  assert.deepEqual(refs.map((l) => text.slice(l.bas, l.son)), ['my%20file.md', 'my file.md', '100%.md']);
+  const add = async (rel, metin) => {
+    const r = await api('yeni', { alan: 'Ajan Bir', rel }); assert.equal(r.kod, 200);
+    const p = path.join(T, 'kok/Ajan Bir', rel), { ozet } = (await api('dosya?p=' + encodeURIComponent(p))).j;
+    assert.equal((await api('dosya', { p, metin, ozet })).kod, 200);
+    return p;
+  };
+  const target = await add('kodlu/yeni çizim.md', '# Hedef\n');
+  const source = await add('kodlu/kaynak.md', '[a](yeni%20%C3%A7izim.md#x) [b](<yeni çizim.md>) `kodlu/yeni çizim.md`\n');
+  const links = async () => (await api('durum')).j.dosyalar.find((d) => d.yol === source).baglar;
+  assert.deepEqual((await links()).map((l) => [l.hedef, l.kirik]), Array(3).fill([target, false]));
+  const moved = await api('tasi', { p: target, rel: 'kodlu/plan (son hâl).md' }); assert.equal(moved.kod, 200);
+  assert.equal(oku('kok/Ajan Bir/kodlu/kaynak.md'), '[a](plan%20%28son%20hâl%29.md#x) [b](<plan%20%28son%20hâl%29.md>) `kodlu/plan (son hâl).md`\n');
+  assert.deepEqual((await links()).map((l) => l.hedef), Array(3).fill(moved.j.yol));
+  for (const p of [source, moved.j.yol]) fs.rmSync(p);
+});
 test('bağlama bir kez ekler', async () => {
   assert.equal((await api('bagla', { kimden: A, kime: YALNIZ })).kod, 200);
   assert.match(oku('kok/Ajan Bir/AGENTS.md'), /## Related files\n\n- `baska\/yalniz\.md`: Yalnız\n$/);
