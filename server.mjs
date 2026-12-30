@@ -19,7 +19,9 @@ import { sesler, SES_VAR, guvenliKlasor } from './ses.mjs';
 import { modelleriSor, limitSor, modelGecerli, SEVIYELER } from './modeller.mjs';
 import { ARACLAR, HEDEFLER, konusma, anlati, sinirOku, sinirDolu, sinirHatasi, kullanim, sonKullanim, pencere } from './devir.mjs';
 import { MAC, EV, VERI_YERI, CLAUDE_UYGULAMASI, copeAt, baglantiAc, baslat, komutBul, komutCoz, altOrtam } from './sistem.mjs';
+import { kutular, aciklama } from './detay.mjs';
 import { kimCalisiyor } from './calisan.mjs';
+import { kuralListesi, tekrarlar, celiskiler, altKapsam, kuralIzi, soru, cevapCoz, SEMA, YONERGE } from './kurallar.mjs';
 import { cevirici } from './public/ceviri.js';
 
 const BURASI = path.dirname(fileURLToPath(import.meta.url));
@@ -570,7 +572,7 @@ async function baskaKos({ a, motor, mesaj, mod, oturum, yolla, is, son, sira = 0
       if (acikIs.has(id)) return; acikIs.add(id); basladi = true;
       const ey = sil ? { ne: 'sil', arti: 0, eksi: 0 } : eylem(tur, { command: ne });
       yolla({ t: 'arac', ad: tur, yol, ne: yol ? null : String(ne || '').slice(0, 80), ey });
-      canli({ e: 'basla', id: no + id, ad: tur, ey, yaz: ey.ne !== 'oku', yollar: dokunulan(a, tur, { file_path: yol, command: ne }), ne: String(ne || '').slice(0, 60) });
+      canli({ e: 'basla', id: no + id, ad: tur, ey, yaz: ey.ne !== 'oku', yollar: dokunulan(a, tur, { file_path: yol, command: ne }), d: kutuAl(a, tur, { file_path: yol, command: ne }, yerler(tur, { file_path: yol, command: ne })), ne: String(ne || '').slice(0, 60) });
     },
     bitir: (id) => { if (acikIs.delete(id)) canli({ e: 'bitir', id: no + id }); },
     son: (h) => { sonuc = { hata: h }; },
@@ -587,6 +589,51 @@ async function baskaKos({ a, motor, mesaj, mod, oturum, yolla, is, son, sira = 0
     }
     son(is.durdu || kod === null ? cevir('stopped') : cevir('errHandoffExit', { name: ad, code: kod, detail: err.split('\n').at(-1).slice(0, 400) }));
   }, x.ad === 'gemini' && { NO_BROWSER: 'true' });   // giriş için tarayıcı onayı bekleyip takılmasın
+}
+
+// ---------- kural kontrolü ----------
+// Çelişkiler ve "bilerek böyle" işaretleri Clue'nun kendi klasöründe durur. Kural metni saklanmaz, yalnız özeti saklanır.
+const KURAL_DOSYASI = path.join(VERI, 'kurallar.json');
+const kuralKaydi = { kontrol: {}, bilerek: [], ...(() => { try { return JSON.parse(oku(KURAL_DOSYASI)); } catch { return {}; } })() };
+const kuralYaz = () => { fs.writeFileSync(KURAL_DOSYASI + '.yeni', JSON.stringify(kuralKaydi)); fs.renameSync(KURAL_DOSYASI + '.yeni', KURAL_DOSYASI); };
+const kuralKosan = new Map();   // ajan klasörü -> { id }
+const ajanSart = (id) => { const a = alanBul(id); if (!a || a.id === GENEL) throw hata(400, 'errAgentNotFound'); return a; };
+// Birlikte okunanlar: oturum açılınca yüklenenler, alt klasörlerin CLAUDE.md dosyaları ve yalnız bazı dosyalarda geçerli kurallar
+function ajanKurallari(a) {
+  const { haricMi } = ayarlar(a), var_ = (p) => dosyalar.has(p) && !haricMi(p), bastan = new Set(bastanlar(a)), l = [...bastan].map((p) => dosyalar.get(p));
+  for (const [p, s] of Object.entries(ajan(a))) {
+    const d = dosyalar.get(p); if (bastan.has(p) || s.d === 'gizli' || haricMi(p) || d.hafiza) continue;
+    const kapsam = d.alan === a.id ? altKapsam(p, a.kok, var_) : null, kural = d.rel.startsWith(d.alan === GENEL ? 'rules/' : '.claude/rules/') && kosullu(d);
+    if (kapsam || kural) l.push({ ...d, kapsam: kapsam || '?' + p });
+  }
+  return { dosya: l.length, kurallar: kuralListesi(l) };
+}
+function kuralDurumu(a) {
+  const { dosya, kurallar } = ajanKurallari(a), k = kuralKaydi.kontrol[a.kok], metin = soru(kurallar, a.kok, dil()), bilerek = new Set(kuralKaydi.bilerek);
+  const disa = (b) => ({ ...b, bilerek: bilerek.has(b.iz), yerler: b.yerler.map(({ yol, satir, metin, mtime }) => ({ yol, satir, metin, mtime })) });
+  return { dosya, kural: kurallar.length, token: metin === null ? null : tokenTahmini(YONERGE + metin), bulgular: [...celiskiler(k?.celiskiler, kurallar), ...tekrarlar(kurallar)].map(disa),
+    kontrol: k ? { an: k.an, eski: k.iz !== kuralIzi(kurallar) } : null, kosuyor: kuralKosan.has(a.kok) };
+}
+// Claude'a yalnız kuralların metni gider. Araç, hook ve proje ayarı yüklenmez, sohbet kaydı bırakılmaz.
+function celiskiAra(a) {
+  if (kuralKosan.has(a.kok)) throw hata(409, 'errRulesRunning');
+  const { kurallar } = ajanKurallari(a), metin = soru(kurallar, a.kok, dil());
+  if (kurallar.length < 2) throw hata(400, 'errRulesNone');
+  if (metin === null) throw hata(400, 'errRulesTooLong');
+  const is = { surec: null, durdu: false }, id = crypto.randomUUID(); let r = null;
+  kuralKosan.set(a.kok, id); sohbetler.set(id, { kill: () => { is.durdu = true; is.surec?.kill(); } });
+  const arg = ['-p', '--output-format', 'stream-json', '--verbose', '--safe-mode', '--tools', '', '--strict-mcp-config', '--permission-mode', 'manual', '--no-session-persistence', '--system-prompt', YONERGE, '--json-schema', JSON.stringify(SEMA)];
+  return new Promise((ok, no) => surecKos(is, claudeBin(), arg, { kok: VERI }, metin, (o) => {
+    if (o.type === 'rate_limit_event') sinirYaz(sinirOku(o.rate_limit_info));
+    else if (o.type === 'result') r = o;
+  }, (kod, err) => {
+    if (is.durdu) return no(hata(499, 'stopped'));
+    if (kod === -1) return no(hata(500, 'errClaudeStart', null, { reason: err }));
+    if (!r) return no(hata(500, 'errClaudeExit', null, { code: kod, detail: err }));
+    if (r.is_error) return no(Object.assign(new Error(String(r.result || r.subtype)), { kod: 500 }));
+    const l = cevapCoz(r.structured_output ?? r.result, kurallar); if (!l) return no(hata(500, 'errRulesAnswer'));
+    kuralKaydi.kontrol[a.kok] = { an: Date.now(), iz: kuralIzi(kurallar), celiskiler: l }; kuralYaz(); ok();
+  })).finally(() => { kuralKosan.delete(a.kok); sohbetler.delete(id); });
 }
 
 // ---------- canlı izleme ----------
@@ -668,10 +715,23 @@ function dokunulan(a, ad, g) {
   const gecer = (s) => { const i = k.indexOf(s); return i >= 0 && !/[\w/.-]/.test(k[i - 1] || ' ') && !/[\w-]/.test(k[i + s.length] || ' '); };
   return [...dosyalar.values()].filter((d) => gecer(d.yol) || gecer(evli(d.yol)) || (d.alan === a.id && !d.hafiza && (gecer(d.rel) || gecer('./' + d.rel)))).map((d) => d.yol).slice(0, 12);
 }
+// Detay haritasının kutuları. Klasörün dışındaki dosya ~/ ile yazılır.
+const kutuAl = (a, ad, g, yer) => kutular(ad, g, { yerler: yer, yollar: dokunulan(a, ad, g), goreli: (p) => (p.startsWith(a.kok + '/') ? path.relative(a.kok, p) : evli(p)) });
+// Bir ajanın son 24 saati: en yeni yirmi sohbetin sonu okunur. Sığmayan olursa kesik döner, sayfa bunu yazar.
+const DETAY_SOHBET = 20, DETAY_BOY = 6e6;
+function ajanDetayi(a) {
+  const gun = Date.now() - 864e5, k = kayitlar(a).filter((x) => x.mtime > gun).sort((x, y) => y.mtime - x.mtime); let kesik = k.length > DETAY_SOHBET;
+  const l = k.slice(0, DETAY_SOHBET).flatMap((x) => {
+    let m; try { m = parcaOku(x.p, Math.max(0, x.boy - DETAY_BOY), x.boy).toString('utf8'); } catch { return []; }
+    if (x.boy > DETAY_BOY && !(Date.parse(/"timestamp":"([^"]+)"/.exec(m)?.[1]) < gun)) kesik = true;
+    return gecmisHareket(m, Date.now(), 864e5, new Map(), (b, yer) => ({ d: kutuAl(a, b.name, b.input, yer), ey: eylem(b.name, b.input), ac: aciklama(b.name, b.input) })).map(({ id, z, ac, d, ey, h }) => ({ id, z, ne: ac, d, ey, h }));
+  });
+  return { kesik, liste: l.filter((x) => x.d.length).sort((x, y) => x.z - y.z) };
+}
 const sekmeler = new Map();     // oturum -> tarayıcının son açık sitesi
 const yersiz = new Map();       // araç kimliği -> sitesi henüz bilinmeyen tarayıcı işi
-function yerDuzelt(oturum, yolla) {
-  for (const [id, x] of yersiz) if (x.oturum === oturum) { const l = yerler(x.ad, x.g, sekmeAl(oturum)); if (l[0]?.tur !== 'tarayici') { yersiz.delete(id); yolla({ e: 'yer', id, yerler: l }); } }
+function yerDuzelt(a, oturum, yolla) {
+  for (const [id, x] of yersiz) if (x.oturum === oturum) { const l = yerler(x.ad, x.g, sekmeAl(oturum)); if (l[0]?.tur !== 'tarayici') { yersiz.delete(id); yolla({ e: 'yer', id, yerler: l, d: kutuAl(a, x.ad, {}, l) }); } }
 }
 // Clue açılmadan önce gidilen siteler kaydın sonundan öğrenilir
 function sekmeAl(oturum, p) {
@@ -698,7 +758,7 @@ function satirIsle(a, oturum, satir, p) {
     if (!id || gorulenArac.has(id)) return; gorulenArac.add(id); if (gorulenArac.size > 5000) gorulenArac.clear();
     const ey = eylem(ad, g), yollar = dokunulan(a, ad, g); sekmeBekle(id, ad, sekmeAl(oturum, p));
     const yer = yerler(ad, g, sekmeAl(oturum, p)); if (yer[0]?.tur === 'tarayici' && g?.tabId != null) { if (yersiz.size > 100) yersiz.clear(); yersiz.set(id, { oturum, ad, g: { tabId: g.tabId } }); }
-    yolla({ e: 'basla', id, ad, ey, yaz: yazarMi(ad) || (ey.ne !== 'oku' && yollar.length > 0), yollar, yerler: yer, yapti: neYapti(ad, g), ne: String(g?.description || g?.pattern || g?.query || '').slice(0, 60) });
+    yolla({ e: 'basla', id, ad, ey, yaz: yazarMi(ad) || (ey.ne !== 'oku' && yollar.length > 0), yollar, yerler: yer, d: kutuAl(a, ad, g, yer), yapti: neYapti(ad, g), ac: aciklama(ad, g), ne: String(g?.description || g?.pattern || g?.query || '').slice(0, 60) });
   };
   const k = kullanim(o); if (k) yolla({ e: 'baglam', model: k.model, token: k.token, pencere: pencere(k.model, k.token, pencereler) });
   if (sinirHatasi(o)) yolla({ e: 'sinir' });
@@ -709,7 +769,7 @@ function satirIsle(a, oturum, satir, p) {
   } else if (o.type === 'user' && !o.isMeta) {
     const c = o.message?.content, l = Array.isArray(c) ? c : [];
     const sonuc = l.filter((b) => b.type === 'tool_result');
-    for (const b of sonuc) { yolla({ e: 'bitir', id: b.tool_use_id }); if (sekmeOgren(b.tool_use_id, b.content, sekmeAl(oturum, p))) yerDuzelt(oturum, yolla); }
+    for (const b of sonuc) { yolla({ e: 'bitir', id: b.tool_use_id, h: b.is_error === true }); if (sekmeOgren(b.tool_use_id, b.content, sekmeAl(oturum, p))) yerDuzelt(a, oturum, yolla); }
     if (!sonuc.length && (typeof c === 'string' || l.some((b) => b.type === 'text'))) { yolla({ e: 'istek', ilk: yeniOturum.has(oturum) }); yeniOturum.delete(oturum); }
   }
 }
@@ -752,6 +812,13 @@ const govde = (req) => new Promise((ok, no) => {
 const YOLLAR = {
   'GET /api/durum': () => durum(),
   'GET /api/araclar': (q) => { const a = alanBul(q.get('a')); if (!a || a.id === GENEL) throw hata(400, 'errAgentNotFound'); return araclar({ kok: a.kok, claude: CLAUDE, claudeJson: CLAUDE_JSON }); },
+  'GET /api/kurallar': (q) => kuralDurumu(ajanSart(q.get('a'))),
+  'POST /api/kural-celiski': async (q, g) => { const a = ajanSart(g.alan); await celiskiAra(a); return kuralDurumu(a); },
+  'POST /api/kural-dur': (q, g) => { sohbetler.get(kuralKosan.get(ajanSart(g.alan).kok))?.kill(); return {}; },
+  'POST /api/kural-bilerek': (q, g) => {
+    const a = ajanSart(g.alan); if (!kuralDurumu(a).bulgular.some((b) => b.iz === g.iz)) throw hata(404, 'errRulesChanged');
+    kuralKaydi.bilerek = [...kuralKaydi.bilerek.filter((x) => x !== g.iz), ...(g.bilerek ? [g.iz] : [])].slice(-2000); kuralYaz(); return kuralDurumu(a);
+  },
   'GET /api/dosya': (q) => { const d = dosyaSart(q.get('p')); return { metin: d.metin, ozet: ozet(d.metin) }; },
   'POST /api/dosya': (q, g) => {
     const d = dosyaSart(g.p);
@@ -826,6 +893,7 @@ const YOLLAR = {
     return out;
   },
   'GET /api/hareket': () => sonHareketler(),
+  'GET /api/detay': (q) => ajanDetayi(ajanSart(q.get('a'))),
   'GET /api/sohbetler': () => [...sohbetListesi(), ...chatler()].map((s) => (s.baslik ? s : { ...s, baslik: cevir('untitledChat') })),
   'POST /api/kopya-sil': (q, g) => { const a = alanBul(g.alan); for (const k of a ? kopyalar(a) : []) if (k.asil === g.asil) fs.rmSync(k.p); bildir({ t: 'degisti', yollar: [] }); return {}; },
   'POST /api/arsiv': (q, g) => { if (!['defter', 'claude', 'cikar'].includes(g.nerede)) throw hata(400, 'errArchive'); oturumlar.arsivle(g.id, g.nerede); bildir({ t: 'sohbetler' }); return {}; },

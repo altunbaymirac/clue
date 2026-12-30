@@ -46,10 +46,12 @@ DEFTER_KOK=/tmp/clue-demo DEFTER_VERI=/tmp/clue-data DEFTER_PORT=8800 node serve
 | `modeller.mjs` | asks Claude Code for its models, versions, effort levels and plan limits |
 | `kullanim.mjs`, `public/kullanim.js` | Usage page: tokens, estimated cost, which skills and tools really ran. Reads chat records, never writes to them |
 | `arkaplan.mjs`, `public/arkaplan.js` | Background page: commands Claude started in the background, their state and output. Read-only |
+| `kurallar.mjs`, `public/kurallar.js` | Check my rules page: splits files into rules, finds repeats without a model, checks the contradictions Claude reports |
 | `fiyatlar.json` | API list prices and the day they were checked. Add new models here |
 | `public/app.js` | pages, commands, dialogs |
 | `public/canli.js` | live map |
 | `hareket.mjs`, `public/hareket.js` | Computer mode of the map: which site, app or tool Claude is using |
+| `detay.mjs`, `public/detay.js` | the map of one agent: files, code, terminal, sites and apps it used in the last 24 hours, with filters |
 | `public/stiller/` | map styles: one `.js` and one `.css` file per style |
 | `public/stilli.js` | what all map styles share: walkers, decorations, the style picker |
 | `public/logo.js` | logos of known sites, add yours here |

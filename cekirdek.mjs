@@ -25,7 +25,12 @@ function kodBloklari(text) {
   return out;
 }
 
+// Markdown bağlantısında yol URL gibi yazılabilir: "my%20file.md". Bozuk kodlama olduğu gibi kalır.
+const kodCoz = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+const kodla = (s) => s.replace(/[\s%#?()<>]/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
+
 // Metindeki .md ve klasör göndermeleri. bas/son, yolun kendisinin konumudur.
+// kodlu: taşımada yeni yol URL gibi yazılır. <açılı> bağlantıda yalnız boşluk serbesttir.
 export function baglantilariBul(text) {
   const bloklar = kodBloklari(text);
   const bulunan = [];
@@ -33,7 +38,9 @@ export function baglantilariBul(text) {
   const ekle = (tur, ref, bas) => { if (!dolu(bas, bas + ref.length)) bulunan.push({ tur, ref, bas, son: bas + ref.length }); };
   const gez = (re, fn) => { for (const m of text.matchAll(re)) fn(m); };
   gez(/\]\(<?([^)<>\n]+?\.md)(?:#[^)>\n]*)?>?(?:\s+"[^"\n]*")?\)/g, (m) => {
-    if (!/^[a-z]+:/i.test(m[1])) ekle('link', m[1], m.index + m[0].indexOf(m[1]));
+    if (/^[a-z]+:/i.test(m[1])) return;
+    const bas = m.index + m[0].indexOf(m[1]), son = bas + m[1].length, ref = kodCoz(m[1]);
+    if (!dolu(bas, son)) bulunan.push({ tur: 'link', ref, bas, son, kodlu: m[0][2] !== '<' || ref !== m[1] });
   });
   gez(/\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]/g, (m) => ekle('wiki', m[1], m.index + 2));
   gez(/`([^`\n]+?\.md)`/g, (m) => ekle('kod', m[1], m.index + 1));
@@ -95,7 +102,7 @@ export function coz(ref, tur, dosya, ctx) {
 
 // Bir dosya taşınınca göndermenin yeni yazılışı, eski biçimi koruyarak.
 export function yeniRef(l, kaynakDosya, hedef, kok, ev) {
-  const bosluk = (s) => (l.tur === 'ice' ? s.replace(/ /g, '\\ ') : s);
+  const bosluk = (s) => (l.tur === 'ice' ? s.replace(/ /g, '\\ ') : l.kodlu || (l.tur === 'link' && /[%#?()<>]/.test(s)) ? kodla(s) : s);
   const icinde = hedef.startsWith(kok + '/');
   const evli = hedef.startsWith(ev + '/') ? '~/' + path.relative(ev, hedef) : hedef;
   if (l.bicim === 'wiki') return path.basename(hedef, '.md');

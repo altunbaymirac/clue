@@ -2,7 +2,7 @@
 
 <img src="docs/logo.png" width="240" alt="Clue logo: an amber ball of yarn on midnight blue">
 
-# Clue
+# Clue - Nervous System for AI
 
 **See what your Claude agents know. Then change it.**
 
@@ -20,7 +20,10 @@ npx github:justbiar/clue
 
 [Install](#install) · [Features](#what-you-can-do) · [Privacy](#privacy) · [Contribute](#contribute) · [Türkçe](README.tr.md)
 
-<img src="docs/map.webp" width="100%" alt="Live map: two agents at work, with glowing threads to the files they are reading and writing">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.webp">
+  <img src="docs/demo-light.webp" width="100%" alt="Short demo: Claude reads, writes and erases files on the map, then a file is dragged from Always loaded to Hidden and the token estimate drops">
+</picture>
 
 </div>
 
@@ -106,9 +109,11 @@ Your Claude chats and Code sessions in one list. Search, archive, move a session
 
 - Load one rule in several agents. Edit the original and every copy follows
 - Ask Claude about your rules in a read-only chat, or let it edit them
+- Check my rules: see rules written twice, and let Claude look for two rules that contradict each other, with file and line. It can miss some
 - Pick the exact model and effort level, attach files, or speak instead of typing
 - Let Claude work in the agent's folder, on a new Git branch in a separate copy, or in the cloud.
 - See the commands Claude runs in the background: what is still running, what failed, and the output
+- Open one agent's own map: its Markdown files, code, terminal, websites and apps from the last 24 hours, with filters and a history for each
 - See what Claude does to a file: a pencil writes, an eraser erases, with the number of lines
 - Give agents, folders and files their own icons
 - Light and dark theme. Clue follows your system, or the theme you pick on the Overview page
