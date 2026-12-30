@@ -12,15 +12,16 @@ import { cevirici, dilBul } from './public/ceviri.js';
 import { tokenTahmini, baglantilariBul, okumaYasagi } from './cekirdek.mjs';
 import { siteBul, yerler, neYapti, gecmisHareket, eylem, sekmeBekle, sekmeOgren } from './hareket.mjs';
 import { guvenliKlasor } from './ses.mjs';
+import { duzYazi } from './terminal.mjs';
 import { arkaplanDefteri } from './arkaplan.mjs';
 import { kutular, dosyaGrubu, aciklama } from './detay.mjs';
 import { kurallaraBol, kuralListesi, tekrarlar, altKapsam, cevapCoz, soru } from './kurallar.mjs';
 import { kullanimDefteri, ozetle, maliyet, hookAdi, etki } from './kullanim.mjs';
 import { calisanlar } from './araclar.mjs';
 import { ARACLAR, gizle, kullanim, pencere, sinirOku, sinirDolu } from './devir.mjs';
-import { dagit, islemCoz, yazilanDosyalar, baslatan, claudeMu } from './calisan.mjs';
+import { dagit, islemCoz, kimCalisiyor, yazilanDosyalar, baslatan, claudeMu } from './calisan.mjs';
 
-const T = duz(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'defter-'))));
+const T = duz(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'defter-'))));   // native: Windows'un kısa adını da açar (RUNNER~1)
 const y = (p, m) => { fs.mkdirSync(path.dirname(path.join(T, p)), { recursive: true }); fs.writeFileSync(path.join(T, p), m); return path.join(T, p); };
 const oku = (p) => fs.readFileSync(path.join(T, p), 'utf8');
 const A = y('kok/Ajan Bir/AGENTS.md', '# Harita\n\nKurgu: `kurallar/kurgu.md`, notlar `notlar/`.\nKopuk: `kurallar/yok.md`. Örnek: `videolar/<ad>/x.md`\n@kurallar/dil.md\n\n```\n`kurallar/kod-icinde.md`\n```\n');
@@ -41,7 +42,8 @@ const GENELK = y('claude/rules/genel.md', '# Genel\n');
 const PORT = 8800 + (process.pid % 500);
 const s = spawn(process.execPath, ['server.mjs'], { cwd: import.meta.dirname, env: { ...process.env, DEFTER_PORT: PORT, DEFTER_VERI: path.join(T, 'veri'), DEFTER_BIN: path.join(T, 'bin'), DEFTER_KOK: path.join(T, 'kok'), DEFTER_CLAUDE_DIR: path.join(T, 'claude'), DEFTER_MASAUSTU: path.join(T, 'masa'), DEFTER_ONBELLEK: path.join(T, 'onbellek') } });
 await new Promise((ok, no) => { s.stdout.once('data', ok); s.stderr.once('data', (d) => no(new Error(String(d)))); });
-test.after(() => { s.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+// Windows, kapanmakta olan programın klasörünü bir an bırakmaz
+test.after(async () => { s.kill(); for (let i = 0; ; i++) try { return fs.rmSync(T, { recursive: true, force: true }); } catch (e) { if (i > 50) throw e; await new Promise((ok) => setTimeout(ok, 100)); } });
 const U = `http://127.0.0.1:${PORT}`;
 const K = /name="anahtar" content="(\w+)"/.exec(await (await fetch(U)).text())[1];
 const api = async (p, g, h = { 'x-anahtar': K }) => { const r = await fetch(`${U}/api/${p}`, g ? { method: 'POST', headers: h, body: JSON.stringify(g) } : { headers: h }); return { kod: r.status, j: await r.json() }; };
@@ -180,22 +182,28 @@ test('açık sohbetin okuduğu dosya canlı bildirilir, eski satırlar yok sayı
   assert.deepEqual(l.map((x) => [x.e, x.id, x.yollar?.[0]]), [['basla', 'a1', A], ['basla', 'a2', YALNIZ], ['bitir', 'a1', undefined]]);
 });
 test('terminal ajanın klasöründe açılır, boyu değişir, çıkınca kapanır', async () => {
-  if (WINDOWS) return assert.equal((await api('terminal', { alan: 'Ajan Bir' })).kod, 400);
   const r = await fetch(`${U}/api/olay?k=${K}`), o = r.body.getReader(), c = new TextDecoder();
   const t = (await api('terminal', { alan: 'Ajan Bir', sutun: 100, satir: 30 })).j;
   assert.match(t.id, /^\w+$/);
   await new Promise((ok) => setTimeout(ok, 800));   // kabuk tty adını yazsın
   assert.equal((await api('terminal-boyut', { id: t.id, sutun: 120, satir: 40 })).j.var, true);
   await new Promise((ok) => setTimeout(ok, 300));
-  await api('terminal-yaz', { id: t.id, s: 'stty size; pwd; exit\r' });
+  await api('terminal-yaz', { id: t.id, s: WINDOWS ? '"$([Console]::WindowHeight) $([Console]::WindowWidth)"; $PWD.Path; exit 7\r' : 'stty size; pwd; exit 7\r' });
   let s = ''; const bitis = Date.now() + 15000;
   while (!s.includes('"son"') && Date.now() < bitis) s += c.decode((await Promise.race([o.read(), new Promise((ok) => setTimeout(() => ok({}), 15000))])).value || new Uint8Array());
   o.cancel();
   const l = s.split('\n').filter((x) => x.startsWith('data:')).map((x) => JSON.parse(x.slice(5))).filter((x) => x.t === 'terminal' && x.id === t.id);
   const cikti = l.map((x) => x.s || '').join('');
-  assert.match(cikti, /\b40 120\b/); assert.ok(cikti.includes(path.join(T, 'kok/Ajan Bir'))); assert.ok(!cikti.includes('\x1b]7777;'));
-  assert.ok(l.some((x) => x.son != null));
+  assert.match(duzYazi(cikti), /\b40 120\b/); assert.ok(duz(duzYazi(cikti)).includes(path.join(T, 'kok/Ajan Bir')), cikti); assert.ok(!cikti.includes('\x1b]7777;'));
+  assert.ok(l.some((x) => (WINDOWS ? x.son === 7 : x.son != null)));
   assert.equal((await api('terminal-yaz', { id: t.id, s: 'x' })).j.var, false);
+});
+test('terminal kapatılınca içinde çalışan program da kapanır', async () => {
+  const p = path.join(T, 'terminal.pid'), bekle = async (f) => { for (const son = Date.now() + 15000; Date.now() < son;) { if (f()) return true; await new Promise((ok) => setTimeout(ok, 50)); } return false; };
+  const t = (await api('terminal', { alan: 'Ajan Bir' })).j, betik = y('bekleyen.js', "require('fs').writeFileSync(process.argv[2],String(process.pid));setInterval(()=>{},1000)");
+  await api('terminal-yaz', { id: t.id, s: `${WINDOWS ? '& ' : ''}'${process.execPath}' '${betik}' '${p}'\r` });
+  assert.ok(await bekle(() => fs.existsSync(p) && fs.readFileSync(p, 'utf8'))); const pid = Number(fs.readFileSync(p, 'utf8')), acik = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  assert.ok(acik()); assert.equal((await api('terminal-kapat', { id: t.id })).j.var, true); assert.ok(await bekle(() => !acik()));
 });
 test('sohbetler Claude ile aynı, iki arşiv ayrı çalışır', async () => {
   const bul = async (id) => (await api('sohbetler')).j.find((x) => x.id === id), ISARET = path.join(T, KAYIT, CLI, 'archived.json');
@@ -364,10 +372,9 @@ test('model listesi, sürüm ve seviyeler Claude Code\'dan gelir, seçim komuta 
   const b = await arg({ model: '--dangerously-skip-permissions', seviye: 'yok' }); assert.ok(!b.includes('--model') && !b.includes('--effort') && !b.includes('--dangerously-skip-permissions'));
 });
 test('sesle yazma Claude\'un kendi ses özelliğini açar, yazı modele gitmeden döner', async () => {
-  if (WINDOWS) return assert.equal((await api('ses-basla', {})).kod, 400);
   const sahte = (mesaj) => claudeYaz(`fs.writeFileSync(T+'/ses.arg',JSON.stringify({arg,cwd:process.cwd()}));const ayar=JSON.parse(arg[arg.indexOf('--settings')+1]);process.stdin.setRawMode(true);
     let kayit=false;process.stdout.write('\\x1b[2m❯ \\x1b[0m\\r\\nhold space\\x1b[1Cto speak');process.stdin.on('data',(d)=>{for(const c of String(d)){if(c===' '&&!kayit){kayit=true;process.stdout.write(${JSON.stringify(mesaj || '\r\n● REC · tap to send')});}else if(c===' '||c==='\\r'){
-    require('child_process').spawnSync('/bin/sh',['-c',ayar.hooks.UserPromptSubmit[0].hooks[0].command],{input:JSON.stringify({prompt:'uçurtma dosyasını düzelt'})});}}});`);
+    const k=ayar.hooks.UserPromptSubmit[0].hooks[0];require('child_process').spawnSync(...(k.args?[k.command,k.args]:['/bin/sh',['-c',k.command]]),{input:JSON.stringify({prompt:'uçurtma dosyasını düzelt'})});}}});`);
   sahte(); const r = await api('ses-basla', { alan: 'Ajan Bir', dil: 'tr' }); assert.equal(r.kod, 200, JSON.stringify(r.j));
   const g = JSON.parse(oku('ses.arg')), ayar = JSON.parse(g.arg[g.arg.indexOf('--settings') + 1]);
   assert.deepEqual([ayar.language, ayar.voice, g.arg[g.arg.indexOf('--tools') + 1]], ['tr', { enabled: true, mode: 'tap' }, '']);
@@ -375,10 +382,13 @@ test('sesle yazma Claude\'un kendi ses özelliğini açar, yazı modele gitmeden
   assert.equal((await api('ses-bitir', { id: r.j.id })).kod, 400); assert.ok(!fs.existsSync(path.join(os.tmpdir(), r.j.id)));
   sahte('\r\nMicrophone access is denied'); assert.match((await api('ses-basla', { alan: 'Ajan Bir', dil: 'tr' })).j.hata, /microphone could not be used/);
   claudeYaz("process.stdout.write('Yes, I trust this folder');setInterval(()=>{},1e3);"); assert.match((await api('ses-basla', {})).j.hata, /has not been used in this folder/);
+  claudeYaz("process.stdout.write('Choose the text style that looks best with your terminal');setInterval(()=>{},1e3);"); assert.match((await api('ses-basla', {})).j.hata, /run claude once/);   // Claude yalnız uygulamada kullanılmış, komutun ilk kurulumu yapılmamış
 });
 test('sesle yazma yalnız kişinin Claude\'da onayladığı klasörde açılır', () => {
   const j = y('guven.json', JSON.stringify({ projects: { [T]: { hasTrustDialogAccepted: true }, '/yok': { hasTrustDialogAccepted: true }, [path.join(T, 'kok')]: {} } }));
   assert.deepEqual([guvenliKlasor(j, path.join(T, 'kok/Ajan Bir')), guvenliKlasor(j, '/baska'), guvenliKlasor(path.join(T, 'yok.json'), '/baska')], [path.join(T, 'kok/Ajan Bir'), T, '/baska']);
+  if (WINDOWS) assert.equal(guvenliKlasor(y('guven2.json', JSON.stringify({ projects: { [T.replace(/\//g, '\\')]: { hasTrustDialogAccepted: true } } })), path.join(T, 'kok')), path.join(T, 'kok'));   // Claude Code klasörü ters bölüyle de yazabiliyor
+  if (WINDOWS) assert.equal(guvenliKlasor(path.join(T, 'guven2.json'), 'C:/baska'), T);
 });
 test('eylem: okuma, yazma ve silme ayrılır, değişen satırlar sayılır', () => {
   const e = (ad, g) => { const x = eylem(ad, g); return `${x.ne} ${x.arti} ${x.eksi}`; };
@@ -408,7 +418,6 @@ test('eklenen dosyalar mesajın başında gider, bilinmeyen yol gitmez', async (
   assert.equal(m, `[Attached files, read them: ${NOT}]\n\nbak`);
 });
 test('bulut: yeni bulut sohbeti ajanın klasöründen açılır, mesaj komut sayılmaz', async () => {
-  if (WINDOWS) return;
   const mesaj = '"; touch kotu; echo "$(id) düzelt', son = async () => { const o = await sohbetEt({ mesaj, yer: 'bulut' }); return [o.filter((x) => x.t === 'metin').map((x) => x.s).join(''), o.at(-1).hata]; };
   claudeYaz("fs.writeFileSync(T+'/bulut.arg',JSON.stringify([arg,process.cwd()]));console.log('Created cloud session\\r\\nView: https://claude.ai/code/session_01AbC?m=0');");
   assert.deepEqual(await son(), ['The cloud session is running. [Open it in Claude](https://claude.ai/code/session_01AbC)', null]);
@@ -561,6 +570,20 @@ test('kullanılmayan eklenti ve MCP Claude Code komutuyla kaldırılır, bilinme
     for (const g of [{ tur: 'eklenti', ad: 'bosta' }, { tur: 'skill', ad: '../../kok' }, { tur: 'hook', ad: 'Stop' }]) assert.equal((await api('arac-kaldir', g)).kod, 404);
   } finally { fs.rmSync(kayit, { force: true }); if (eski) fs.writeFileSync(ayar, eski); claudeler.forEach((p, i) => { if (onceki[i]) { fs.writeFileSync(p, onceki[i]); fs.chmodSync(p, 0o755); } else fs.rmSync(p, { force: true }); }); }
 });
+// Çöp kutusundaki kayıt ($I...) klasörün eski yolunu taşır. Test yalnız kendi koyduğunu bulur ve geri alır.
+function coptenAl(yol) {
+  const kok = path.join(path.parse(yol).root, '$Recycle.Bin'), ara = Buffer.from(yol.replace(/\//g, '\\') + '\0', 'utf16le'), alt = (p) => { try { return fs.readdirSync(p); } catch { return []; } };
+  for (const k of alt(kok)) for (const ad of alt(path.join(kok, k))) if (ad.startsWith('$I')) {
+    const p = path.join(kok, k, ad); let b; try { b = fs.readFileSync(p); } catch { continue; }
+    if (b.includes(ara)) { fs.rmSync(p); fs.rmSync(path.join(kok, k, '$R' + ad.slice(2)), { recursive: true }); return true; }
+  }
+  return false;
+}
+test('kullanılmayan skill klasörü Windows\'ta Geri Dönüşüm Kutusu\'na gider', { skip: !WINDOWS }, async () => {
+  const p = path.dirname(y('claude/skills/boşta skill/SKILL.md', '# Boşta\n')); y('claude/skills/boşta skill/ek/not.md', 'x');
+  const r = await api('arac-kaldir', { tur: 'skill', ad: 'boşta skill' });
+  assert.equal(r.kod, 200, JSON.stringify(r.j)); assert.ok(!fs.existsSync(p)); assert.ok(coptenAl(p));
+});
 test('önce ve sonra karşılaştırması az veriyle sonuç vermez', () => {
   const g = new Map([['2026-12-01', { mesaj: 100, cikti: 90000, token: 1e6 }], ['2026-12-10', { mesaj: 100, cikti: 60000, token: 5e5 }]]), an = new Date(2026, 11, 10, 9) / 1000;
   assert.deepEqual(etki(g, an), { once: { cikti: 900, token: 10000 }, sonra: { cikti: 600, token: 5000 } });
@@ -580,23 +603,34 @@ test('arka plan: çalışan, biten, hatalı ve durdurulan ayrılır, anahtar gö
     + S({ type: 'attachment', attachment: { prompt: haber('bozuk', 'failed', 'Background command "x" failed with exit code 144') } })
     + S({ type: 'user', message: { content: 'örnek: ' + haber('canli', 'completed', 'x') } })   // metnin içindeki örnek sayılmaz
     + cagri(9, 'TaskStop', { task_id: 'duran' }) + sonuc(9));
-  let yazan = process.platform === 'win32' ? null : fs.openSync(cik('canli'), 'a');
+  const bakilir = WINDOWS || !spawnSync('lsof', ['-v']).error; let yazan = fs.openSync(cik('canli'), 'a');
   try {
     const a = arkaplanDefteri({ projeler: path.join(T, 'ap/projeler') }); await a.guncelle();
     const l = await a.liste(), bul = (id) => l.find((k) => k.id === id);
     assert.equal(l.length, 5); assert.deepEqual(['biten', 'bozuk', 'duran'].map((id) => [bul(id).durum, bul(id).kod]), [['bitti', 0], ['hata', 144], ['durduruldu', null]]);
-    if (spawnSync('lsof', ['-v']).error || !yazan) assert.equal(bul('canli').durum, 'bilinmiyor');
+    if (!bakilir) assert.equal(bul('canli').durum, 'bilinmiyor');
     else assert.deepEqual([l[0].id, l[0].durum, bul('sahipsiz').durum], ['canli', 'calisiyor', 'kayitsiz']);
     assert.ok(!JSON.stringify(l).includes('cokgizli')); assert.equal(bul('biten').sohbet, SOHBET);
     assert.deepEqual(await a.cikti('biten'), { metin: 'TOKEN=[hidden]\nhazır\n', kesik: false });
     assert.equal(await a.cikti('../../x'), null);
     fs.appendFileSync(path.join(T, p), S({ type: 'user', message: { content: haber('canli', 'completed', 'x (exit code 0)') } }));
-    await a.guncelle(); const lsof = yazan && !spawnSync('lsof', ['-v']).error, durum = async () => (await a.liste()).find((k) => k.id === 'canli').durum;
+    await a.guncelle(); const durum = async () => (await a.liste()).find((k) => k.id === 'canli').durum;
     // Bitti yazsa da çıktısına yazan program varsa sürüyordur. Kaydı olmayan (ön plandaki) komut haritada sayılmaz.
-    const on = lsof && (y('ap/tasks/onplan.output', 'x'), fs.openSync(cik('onplan'), 'a'));
-    try { assert.equal(await durum(), lsof ? 'calisiyor' : 'bitti'); assert.equal((await a.surenler()).length, lsof ? 1 : 0); } finally { if (on) fs.closeSync(on); }
+    const on = bakilir && (y('ap/tasks/onplan.output', 'x'), fs.openSync(cik('onplan'), 'a'));
+    // Proje, sohbet kaydının klasöründen bilinir: çıktı yolunda her zaman yazmaz
+    try { assert.equal(await durum(), bakilir ? 'calisiyor' : 'bitti'); assert.deepEqual(await a.surenler(), bakilir ? ['p'] : []); } finally { if (on) fs.closeSync(on); }
     if (yazan) { fs.closeSync(yazan); yazan = null; } assert.equal(await durum(), 'bitti'); assert.deepEqual(await a.surenler(), []);
   } finally { if (yazan) fs.closeSync(yazan); }
+});
+// Windows'ta bakmak dosyayı bir an tek başına açar: o anda Claude Code aynı dosyayı açamaz
+test('arka plan: Windows\'ta bitişi yazılmamış kapalı çıktıya dakikada bir bakılır', { skip: !WINDOWS }, async (t) => {
+  const p = y('ap2/tasks/sessiz.output', 'x'), S = (type, b, o) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { content: [b] }, ...o }) + '\n';
+  y(`ap2/projeler/p/${SOHBET}.jsonl`, S('assistant', { type: 'tool_use', id: 'c', name: 'Bash', input: { command: 'bekle' } }) + S('user', { type: 'tool_result', tool_use_id: 'c', content: 'ok' }, { toolUseResult: { backgroundTaskId: 'sessiz', backgroundOutputPath: p } }));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const a = arkaplanDefteri({ projeler: path.join(T, 'ap2/projeler') }), durum = async () => (await a.liste())[0].durum; await a.guncelle();
+  assert.equal(await durum(), 'kayitsiz'); const yazan = fs.openSync(p, 'a');
+  try { t.mock.timers.tick(55e3); assert.equal(await durum(), 'kayitsiz'); t.mock.timers.tick(10e3); assert.equal(await durum(), 'calisiyor'); } finally { fs.closeSync(yazan); }
+  assert.equal(await durum(), 'kayitsiz');   // süren komuta her seferinde bakılır: açma isteği reddedilir, kimseyi engellemez
 });
 test('arka plan: API listeyi verir, bilinmeyen komutun çıktısı boş döner', async () => {
   const r = await api('arkaplan'); assert.equal(r.kod, 200); assert.ok(Array.isArray(r.j.liste) || 'bekle' in r.j);
@@ -616,6 +650,15 @@ test('Claude\'un geçici klasörde başlattığı Gemini, o Claude\'un ajanında
   assert.deepEqual([baslatan(5, ata), baslatan(3, ata), baslatan(2, ata), baslatan(9, ata), baslatan(77, ata)], [3, 2, null, null, null]);
   const al = [{ id: 'A', kok: '/yok/a', slug: '-yok-a' }, { id: 'B', kok: '/yok/b', slug: '-yok-b' }], g = (klasor, sahip) => dagit(al, [{ motor: 'gemini', durum: 'calisiyor', model: null, bizim: false, klasor, sahip }], []).disarda.map((x) => [x.alan, x.klasor]);
   assert.deepEqual(g('/tmp/g1', '/yok/a'), [['A', 'a']]); assert.deepEqual(g('/yok/b', '/yok/a'), [['B', 'b']]); assert.deepEqual(g('/tmp/g1', '/baska/yer'), [[null, 'yer']]); assert.deepEqual(g('/tmp/g1', null), [[null, 'g1']]);
+});
+test('Windows\'ta çalışan ajan klasörüyle ve modeliyle bulunur, istek metni taşınmaz', { skip: !WINDOWS }, async () => {
+  const kok = path.join(T, 'çalışan ajan/alt klasör'), betik = y('çalışan ajan/bin dir/gemini.js', 'setInterval(()=>{},1000)'); fs.mkdirSync(kok, { recursive: true });
+  const c = spawn(process.execPath, [betik, '-p', 'gizli "istek" --model yanlis', '--model', 'gemini-4-neon'], { cwd: kok.replace('alt klasör', 'ALT klasör'), stdio: 'ignore' });   // Windows'ta büyük küçük harf aynı klasördür
+  try {
+    await new Promise((ok) => c.on('spawn', ok));
+    const r = await kimCalisiyor([{ id: 'A', kok, slug: 'a' }], ['a']);
+    assert.deepEqual(r.alanlar, { A: { motorlar: [{ motor: 'gemini', durum: 'calisiyor', model: 'gemini-4-neon' }], arka: 1 } }); assert.ok(!JSON.stringify(r).includes('gizli'));
+  } finally { c.kill(); }
 });
 test('dışarıda açılan Gemini ayrı ajandır, Clue\'nun başlattığı klasörün kazanında kalır', () => {
   const al = [{ id: 'A', kok: '/yok/a', slug: '-yok-a' }], m = (klasor, ek) => ({ motor: 'gemini', durum: 'calisiyor', model: null, bizim: false, klasor, ...ek });

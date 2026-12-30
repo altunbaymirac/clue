@@ -17,7 +17,7 @@ const calistir = (bin, arg, ortam) => new Promise((ok, no) => execFile(bin, arg,
 export async function copeAt(p) {
   if (MAC) return calistir('/usr/bin/trash', [p]);
   // Yol komutun içine yazılmaz, ortam değişkeniyle gider: dosya adındaki işaretler komut sayılmaz
-  if (WINDOWS) return calistir('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:CLUE_COP, 'OnlyErrorDialogs', 'SendToRecycleBin')"], { CLUE_COP: p.replace(/\//g, '\\') });
+  if (WINDOWS) return calistir('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; $a = $env:CLUE_COP, 'OnlyErrorDialogs', 'SendToRecycleBin'; if (Test-Path -LiteralPath $a[0] -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($a[0], $a[1], $a[2]) } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($a[0], $a[1], $a[2]) }"], { CLUE_COP: p.replace(/\//g, '\\') });
   try { await calistir('gio', ['trash', '--', p]); } catch (e) { if (e.code !== 'ENOENT') throw e; await calistir('trash-put', ['--', p]); }
 }
 export const baglantiAc = (url) => (MAC ? calistir('/usr/bin/open', [url]) : WINDOWS ? calistir('rundll32.exe', ['url.dll,FileProtocolHandler', url]) : calistir('xdg-open', [url]));

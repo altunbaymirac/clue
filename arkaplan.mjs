@@ -1,5 +1,6 @@
 // Arka plan sayfası: Claude'un arka planda başlattığı komutlar, durumları ve çıktıları.
 // Sohbet kayıtları ve çıktı dosyaları yalnız okunur. Hiçbir şey diske yazılmaz, komutlardaki anahtarlar gizlenir.
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path, { WINDOWS, duz } from './yol.mjs';
@@ -7,7 +8,7 @@ import { dosyaOku } from './kullanim.mjs';
 import { gizle } from './devir.mjs';
 import { yazilanDosyalar } from './calisan.mjs';
 
-const GUN = 864e5, CIKTI = 24e3;
+const GUN = 864e5, CIKTI = 24e3, KAPALI_ARA = 60e3;
 const IZ = ['"name":"Bash"', '"name":"PowerShell"', '"name":"TaskStop"', '"backgroundTaskId"', '"tool_use_id"', '<task-notification>'].map((x) => Buffer.from(x));
 const BLOB = Buffer.from('"api-request-blob"'), [, , , , SONUC] = IZ;
 // Kayıttaki büyük istek kopyaları atlanır. Araç sonucu satırı yalnız beklenen bir durdurma varsa okunur.
@@ -46,10 +47,14 @@ function satirOku(d, s) {
   }
 }
 
+// Windows'ta dosya tek başına açılmak istenir (libuv: UV_FS_O_EXLOCK). Başka bir programda açıksa EBUSY döner, o programa bir şey olmaz.
+// Kimsede açık değilse bir an başkası açamaz: kapalı görülen dosyaya bu yüzden seyrek bakılır.
+const TEK_BASINA = fs.constants.O_RDONLY | 0x10000000;
+const acikMi = (p) => fsp.open(p, TEK_BASINA).then((f) => f.close().then(() => false), (e) => e.code === 'EBUSY');
 // Çıktı dosyasına hâlâ yazan bir program varsa komut çalışıyordur. Bilinemiyorsa null.
 function yazilanlar(yollar) {
   if (!yollar.length) return Promise.resolve(new Set());
-  if (WINDOWS) return Promise.resolve(null);
+  if (WINDOWS) return Promise.all(yollar.map(acikMi)).then((l) => new Set(yollar.filter((p, i) => l[i])));
   return new Promise((ok) => execFile('lsof', ['-w', '-Fan', '--', ...yollar], { timeout: 5000, maxBuffer: 4 << 20 }, (e, cikti) => {
     if (e && typeof e.code !== 'number') return ok(null);
     ok(yazilanDosyalar(cikti));
@@ -59,7 +64,7 @@ const gercek = (p) => fsp.realpath(p).then(duz, () => null);
 const GECERLI = /\/tasks\/\w+\.output$/;
 
 export function arkaplanDefteri({ projeler, sure = 7 * GUN }) {
-  const D = new Map(), ilerleme = { biten: 0, toplam: 0 }; let is = null, hazir = false;
+  const D = new Map(), sonraki = new Map(), ilerleme = { biten: 0, toplam: 0 }; let is = null, hazir = false;
   async function guncelle() {
     let l = []; try { l = (await fsp.readdir(projeler, { recursive: true })).filter((x) => x.endsWith('.jsonl')); } catch {}
     const oku = [];
@@ -69,7 +74,7 @@ export function arkaplanDefteri({ projeler, sure = 7 * GUN }) {
       if (!d) {
         if (Date.now() - s.mtimeMs > sure) return;
         const alt = /[/\\]([0-9a-f-]{36})[/\\]subagents[/\\]/.exec(p);
-        D.set(p, d = { boy: 0, sohbet: alt ? alt[1] : path.basename(p, '.jsonl'), cagri: new Map(), durdur: new Map(), isler: new Map(), sonlar: new Map() });
+        D.set(p, d = { boy: 0, sohbet: alt ? alt[1] : path.basename(p, '.jsonl'), proje: path.relative(projeler, p).split('/')[0], cagri: new Map(), durdur: new Map(), isler: new Map(), sonlar: new Map() });
       }
       if (s.size > d.boy) oku.push([p, d, s.size]);
     }));
@@ -80,24 +85,26 @@ export function arkaplanDefteri({ projeler, sure = 7 * GUN }) {
   function topla() {
     const out = new Map();
     // Çatallanan sohbet eski satırları kopyalar: aynı komut bir kez görünür
-    for (const d of D.values()) for (const k of d.isler.values()) if (!out.has(k.id)) out.set(k.id, { ...k, sohbet: d.sohbet, durum: null, son: null, kod: null });
+    for (const d of D.values()) for (const k of d.isler.values()) if (!out.has(k.id)) out.set(k.id, { ...k, sohbet: d.sohbet, proje: d.proje, durum: null, son: null, kod: null });
     for (const d of D.values()) for (const [id, s] of d.sonlar) { const k = out.get(id); if (k && (!k.durum || k.durum === 'durduruldu')) Object.assign(k, { durum: s.durum, son: s.son, kod: s.kod ?? null, cikti: k.cikti || s.cikti || '' }); }
     return [...out.values()];
   }
   // Durduruldu veya bitti yazan komut geride program bırakabilir: çıktısına yazan varsa hâlâ çalışıyordur
   async function durumlar() {
     const l = topla(), yol = new Map();
-    await Promise.all(l.map(async (k) => { const p = GECERLI.test(duz(k.cikti)) && await gercek(k.cikti); if (p) yol.set(k, p); }));
+    await Promise.all(l.map(async (k) => { if (Date.now() < sonraki.get(k.id)) return; const p = GECERLI.test(duz(k.cikti)) && await gercek(k.cikti); if (p) yol.set(k, p); }));
     const canli = await yazilanlar([...new Set(yol.values())]);
+    // Çıktısı kapanmış komuta Windows'ta, bittiği yazıyorsa yeniden bakılmaz, yazmıyorsa dakikada bir bakılır
+    if (WINDOWS) for (const [k, p] of yol) if (!canli.has(p)) sonraki.set(k.id, k.durum ? Infinity : Date.now() + KAPALI_ARA);
     for (const k of l) if (canli?.has(yol.get(k))) Object.assign(k, { durum: 'calisiyor', son: null, kod: null }); else k.durum ??= canli || !yol.has(k) ? 'kayitsiz' : 'bilinmiyor';
     return l;
   }
-  // Harita için: süren her komutun proje klasörü, <geçici>/<proje>/<sohbet>/tasks/<no>.output yolundan
-  const surenler = async () => (await durumlar()).filter((k) => k.durum === 'calisiyor').map((k) => duz(k.cikti).split('/').at(-4));
+  // Harita için: süren her komutun proje klasörü, sohbet kaydının yerinden. Çıktı yolundaki klasör adı proje yerine bir özet olabiliyor.
+  const surenler = async () => (await durumlar()).filter((k) => k.durum === 'calisiyor').map((k) => k.proje);
   async function liste() {
     return (await durumlar()).filter((k) => k.durum === 'calisiyor' || Date.now() - k.z < sure)
       .sort((a, b) => (b.durum === 'calisiyor') - (a.durum === 'calisiyor') || b.z - a.z)
-      .map(({ arac, cikti, ...k }) => ({ ...k, ne: gizle(k.ne).slice(0, 200), komut: gizle(k.komut).slice(0, 4000), ciktiVar: GECERLI.test(duz(cikti)) }));
+      .map(({ arac, cikti, proje, ...k }) => ({ ...k, ne: gizle(k.ne).slice(0, 200), komut: gizle(k.komut).slice(0, 4000), ciktiVar: GECERLI.test(duz(cikti)) }));
   }
   // Yol istekten alınmaz, kayıttan bulunur. Yalnız dosyanın sonu okunur.
   async function cikti(id) {

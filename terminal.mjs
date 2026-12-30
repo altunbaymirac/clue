@@ -1,38 +1,43 @@
-// Terminal: Clue içinde gerçek bir kabuk. npm bağımlılığı olmadan sözde terminal (pty) için sistemin `script` komutu kullanılır.
+// Terminal: Clue içinde gerçek bir kabuk. npm bağımlılığı olmadan sözde terminal (pty) için sistemin `script` komutu, Windows'ta win.mjs kullanılır.
 // Kabuk açılınca önce kendi tty adını yazar. Pencere boyu o tty'ye `stty` ile verilir, kabuktaki program SIGWINCH alır.
 import fs from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import path, { WINDOWS } from './yol.mjs';
-import { MAC, EV, altOrtam } from './sistem.mjs';
+import { MAC, EV, altOrtam, komutBul } from './sistem.mjs';
+import { CONPTY_VAR, POWERSHELL, conpty } from './win.mjs';
 
-export const TERMINAL_VAR = !WINDOWS;
+export const TERMINAL_VAR = !WINDOWS || CONPTY_VAR;
 const IZ = /\x1b\]7777;([^\x07]*)\x07/;   // kabuğun yazdığı tty adı, ekrana çıkmaz
 const GECMIS = 256e3;                     // sayfa yenilenince yeniden gösterilen son çıktı
 const BASLA = 'stty cols "$CLUE_SUTUN" rows "$CLUE_SATIR" 2>/dev/null; printf \'\\033]7777;%s\\007\' "$(tty)"; unset CLUE_SUTUN CLUE_SATIR CLUE_BASLA; exec "${SHELL:-/bin/sh}" -l';
 // Mac'teki `script` girdisi soket olunca açılmaz, Node'un boruları ise sokettir. Girdi kabuğun kendi borusundan geçirilir.
 // Kabuk kapanınca `cat` girdi beklemeye devam eder, o yüzden süreç grubuna (yalnız bu terminal) TERM gönderilir.
 const MAC_AC = 'trap : TERM; cat | { trap : TERM; /usr/bin/script -q /dev/null /bin/sh -c "$CLUE_BASLA"; c=$?; kill -TERM 0; exit $c; }; exit $?';
-// Komutu (sh) yeni bir sözde terminalde çalıştırır. Komut CLUE_BASLA içindedir.
-export function ptyAc(basla, { kok, env }) {
+// Komutu yeni bir sözde terminalde çalıştırır: basla bir sh betiğidir (CLUE_BASLA içinde gider), Windows'ta onun yerine komut listesi ([program, ...]) açılır.
+// Dönen sürece yaz() ile yazılır.
+export function ptyAc(basla, { kok, env, komut, sutun = 200, satir = 40 }) {
+  const cwd = kok && fs.existsSync(kok) ? kok : EV;
+  if (WINDOWS) return conpty(komut, { cwd, env, sutun, satir });
   const [bin, arg] = MAC ? ['/bin/sh', ['-c', MAC_AC]] : ['script', ['-qfec', '/bin/sh -c "$CLUE_BASLA"', '/dev/null']];
-  return spawn(bin, arg, { cwd: kok && fs.existsSync(kok) ? kok : EV, env: { ...env, CLUE_BASLA: basla }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });   // kendi süreç grubu: kapanınca hepsi birlikte kapanır
+  const p = spawn(bin, arg, { cwd, env: { ...env, CLUE_BASLA: basla }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });   // kendi süreç grubu: kapanınca hepsi birlikte kapanır
+  return Object.assign(p, { yaz: (s) => p.stdin.write(s) });
 }
-export const ptyKapat = (p) => { try { process.kill(-p.pid, 'SIGHUP'); } catch { p.kill('SIGHUP'); } };
+export const ptyKapat = (p) => { if (WINDOWS) return p.kapat(); try { process.kill(-p.pid, 'SIGHUP'); } catch { p.kill('SIGHUP'); } };
 // Terminal çıktısından renk ve imleç kodlarını atar
 export const duzYazi = (s) => s.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[\d*C/g, ' ').replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, '').replace(/\x1b[@-_]?/g, '').replace(/\r+\n?/g, '\n');
-const kabuk = () => (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh');
+const kabuk = () => (WINDOWS ? komutBul()('pwsh') || POWERSHELL : process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh');
 const olcu = (n, en, ust) => Math.min(ust, Math.max(en, Math.round(Number(n)) || en));
 
 // yolla(id, { s }) çıktıyı, yolla(id, { son: kod }) kapanışı bildirir
 export function terminaller(yolla) {
   const acik = new Map();
-  const boyVer = (t) => { if (t.tty && /^\/dev\/[\w/.-]+$/.test(t.tty)) execFile('stty', [MAC ? '-f' : '-F', t.tty, 'cols', String(t.sutun), 'rows', String(t.satir)], () => {}); };
+  const boyVer = (t) => { if (WINDOWS) t.p.boyut(t.sutun, t.satir); else if (t.tty && /^\/dev\/[\w/.-]+$/.test(t.tty)) execFile('stty', [MAC ? '-f' : '-F', t.tty, 'cols', String(t.sutun), 'rows', String(t.satir)], () => {}); };
   const oldur = (t) => ptyKapat(t.p);
   function ac({ kok, sutun, satir }) {
     const sh = kabuk(), c = olcu(sutun, 20, 500), r = olcu(satir, 4, 300);
     const env = { ...altOrtam(sh), SHELL: sh, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Clue', LANG: process.env.LANG || 'en_US.UTF-8', CLUE_SUTUN: String(c), CLUE_SATIR: String(r) };
-    const p = ptyAc(BASLA, { kok, env });
+    const p = ptyAc(BASLA, { kok, env, komut: [sh, '-NoLogo'], sutun: c, satir: r });
     const id = Math.random().toString(36).slice(2, 10), cozucu = new StringDecoder('utf8');
     // n: gönderilen parça sayısı. Yeniden bağlanan sayfa, geçmişte zaten olan parçaları atlar.
     const t = { id, p, tty: null, gecmis: '', bekleyen: '', zaman: null, n: 0, sutun: c, satir: r, kok: path.basename(kok || EV) };
@@ -55,7 +60,7 @@ export function terminaller(yolla) {
   return {
     ac, bul,
     bilgi: (t) => { t.bosalt(); return { id: t.id, gecmis: t.gecmis, n: t.n, sutun: t.sutun, satir: t.satir, kok: t.kok }; },
-    yaz(id, s) { const t = bul(id); if (t && typeof s === 'string' && s.length <= 65536) t.p.stdin.write(s); return !!t; },
+    yaz(id, s) { const t = bul(id); if (t && typeof s === 'string' && s.length <= 65536) t.p.yaz(s); return !!t; },
     boyut(id, sutun, satir) {
       const t = bul(id); if (!t) return false;
       t.sutun = olcu(sutun, 20, 500); t.satir = olcu(satir, 4, 300);

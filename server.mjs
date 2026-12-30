@@ -445,7 +445,8 @@ function sohbet(req, res, g) {
 }
 // Bulut: `claude --cloud` yeni bir bulut sohbeti açar. Komut terminal ister, çıktısı olduğu gibi sohbete yazılır.
 function bulutKos({ a, mesaj, yolla, is, son }) {
-  const bin = claudeBin(), p = ptyAc('stty cols 200 rows 40 2>/dev/null; exec "$CLUE_CLAUDE" "--cloud=$CLUE_MESAJ"', { kok: a.kok, env: { ...altOrtam(bin), TERM: 'xterm-256color', DISABLE_AUTOUPDATER: '1', CLUE_CLAUDE: bin, CLUE_MESAJ: mesaj } });
+  const bin = claudeBin(); let komut; try { komut = komutCoz(bin, ['--cloud=' + mesaj]).flat(); } catch (e) { return son(cevir('errClaudeStart', { reason: e.message })); }
+  const p = ptyAc('stty cols 200 rows 40 2>/dev/null; exec "$CLUE_CLAUDE" "--cloud=$CLUE_MESAJ"', { kok: a.kok, komut, env: { ...altOrtam(bin), TERM: 'xterm-256color', DISABLE_AUTOUPDATER: '1', CLUE_CLAUDE: bin, CLUE_MESAJ: mesaj } });
   let ham = '', bitti = false;
   const yazi = () => duzYazi(ham), adres = () => /https:\/\/claude\.ai\/code\/[\w-]+/.exec(yazi())?.[0];
   const bit = (h) => { if (bitti) return; bitti = true; clearTimeout(zaman); ptyKapat(p); son(h); };
@@ -648,7 +649,7 @@ async function calisanBak() {
     if (JSON.stringify(y) !== JSON.stringify(calisan)) { calisan = y; bildir({ t: 'calisan', ...y }); }
   } catch (e) { console.error(e.message); } finally { calisanBakiyor = false; }
 }
-if (!WINDOWS) setInterval(calisanBak, 3000).unref();
+setInterval(calisanBak, 3000).unref();
 const bekleyen = new Set();
 let zaman;
 function degisti(p) {

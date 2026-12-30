@@ -40,7 +40,8 @@ DEFTER_KOK=/tmp/clue-demo DEFTER_VERI=/tmp/clue-data DEFTER_PORT=8800 node serve
 | `devir.mjs` | hands a chat and its files to Codex or Gemini |
 | `oturum.mjs`, `onbellek.mjs` | Code sessions and normal chats from the Claude app |
 | `araclar.mjs` | skills, hooks and MCP servers of an agent, read-only. Removing one is in `server.mjs`: skills go to the Trash, plugins and MCP servers through Claude Code's own command |
-| `terminal.mjs` | the built-in terminal: a real shell through the system `script` command (macOS and Linux) |
+| `terminal.mjs` | the built-in terminal: a real shell through the system `script` command, on Windows through `win.mjs` |
+| `win.mjs`, `win/yardimci.cs` | what Node cannot do alone on Windows: a pseudo terminal (ConPTY) and the folder of a running program. The PowerShell that ships with Windows compiles and runs the C# file |
 | `ses.mjs` | voice input: opens Claude Code's own `/voice` in a hidden terminal and returns the text |
 | `modeller.mjs` | asks Claude Code for its models, versions, effort levels and plan limits |
 | `kullanim.mjs`, `public/kullanim.js` | Usage page: tokens, estimated cost, which skills and tools really ran. Reads chat records, never writes to them |

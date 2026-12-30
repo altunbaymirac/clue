@@ -67,7 +67,7 @@ The map follows your open Claude Code sessions. When an agent touches a file, th
 
 Drag the dot on a file to an agent to load it, or cut the thread to hide it.
 
-The pot shows who is working and with which model. Its logo is whoever is there: Claude, or Gemini or ChatGPT that you started in that folder, or both side by side. In a folder that is not on the map they get a pot of their own. Commands Claude left running in the background are counted on the pot too (Mac and Linux).
+The pot shows who is working and with which model. Its logo is whoever is there: Claude, or Gemini or ChatGPT that you started in that folder, or both side by side. In a folder that is not on the map they get a pot of their own. Commands Claude left running in the background are counted on the pot too.
 
 Switch the map to **Computer** to see where Claude is right now: files, Terminal and apps on one side, websites like X, YouTube, GitHub or Gemini on the other. The place it is using lights up. Click a place to see its last actions. It covers the last 24 hours of your Claude Code sessions. You see site names, file names, search words and Claude's own short notes, never full addresses or commands.
 
@@ -111,7 +111,7 @@ Your Claude chats and Code sessions in one list. Search, archive, move a session
 - Ask Claude about your rules in a read-only chat, or let it edit them
 - Check my rules: see rules written twice, and let Claude look for two rules that contradict each other, with file and line. It can miss some
 - Pick the exact model and effort level, attach files, or speak instead of typing
-- Let Claude work in the agent's folder, on a new Git branch in a separate copy, or in the cloud. Voice and cloud work on macOS and Linux
+- Let Claude work in the agent's folder, on a new Git branch in a separate copy, or in the cloud.
 - See the commands Claude runs in the background: what is still running, what failed, and the output
 - Open one agent's own map: its Markdown files, code, terminal, websites and apps from the last 24 hours, with filters and a history for each
 - See what Claude does to a file: a pencil writes, an eraser erases, with the number of lines
@@ -168,7 +168,7 @@ In the browser on Linux and Windows, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kb
 | <kbd>⌘</kbd> <kbd>[</kbd> / <kbd>⌘</kbd> <kbd>]</kbd> | Back / Forward |
 | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>S</kbd> | Show or hide the sidebar |
 | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>C</kbd> | Ask Claude |
-| <kbd>⌃</kbd> <kbd>`</kbd> | Show or hide the terminal (macOS and Linux) |
+| <kbd>⌃</kbd> <kbd>`</kbd> | Show or hide the terminal |
 | <kbd>?</kbd> | List the shortcuts, outside a text field |
 
 ## How it works
